@@ -433,6 +433,7 @@ async function start() {
   db.doc('settings/main').onSnapshot(p => { cfg = { ...CFG0, ...(p.data() || {}) }; cfgLive = true; ok(); later(); });
   let was = ''; Dysk.onState(() => { net(); if (was && !Dysk.st.err && cfg.sheet?.id) syncSoon(); was = Dysk.st.err; });
 }
+{ const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@600;700&display=swap'; document.head.append(l); }
 start();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
 }
