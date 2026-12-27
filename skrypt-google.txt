@@ -1,0 +1,188 @@
+/**
+ * Stan narzędzi: baza na Twoim Dysku Google, codzienne kopie, arkusz i odczyt etykiet.
+ * 1. Wklej ten kod w script.google.com i zapisz.
+ * 2. Wybierz funkcję "start" i naciśnij Uruchom (raz).
+ * 3. Wdróż > Nowe wdrożenie > Aplikacja internetowa: wykonuj jako Ja, dostęp Każdy.
+ * Aktualizacja: podmień cały kod, zapisz, potem Wdróż > Zarządzaj wdrożeniami > ołówek > Nowa wersja > Wdróż.
+ * Bez klucza (tworzy go funkcja start) nikt nie odczyta ani nie zapisze danych.
+ */
+const WERSJA = 1, ILE_KOPII = 90;
+const PLIK = 'stan-narzedzi-baza.json', PRZENIESIENIE = 'stan-narzedzi-przeniesienie.json';
+const MODELE = ['gemini-3.5-flash', 'gemini-3.1-flash-lite'];
+const ZAKLADKI = { 'Narzędzia': 24, 'Operacje': 9, 'Listy': 5 };
+const NAGLOWEK = 'Kontrola (nowa aplikacja)';
+const P = () => PropertiesService.getScriptProperties();
+
+function start() { start_(false); }
+/** Tylko dla nowej, pustej instalacji bez przenoszenia danych. */
+function startPusty() { start_(true); }
+
+function start_(pusty) {
+  const p = P();
+  let dane = null;
+  if (!p.getProperty('BAZA') && !pusty) {
+    const i = DriveApp.getFilesByName(PRZENIESIENIE); let x = null;
+    while (i.hasNext()) { const f = i.next(); if (!f.isTrashed() && (!x || f.getLastUpdated() > x.getLastUpdated())) x = f; }
+    if (!x) throw new Error('Na tym koncie nie ma pliku ' + PRZENIESIENIE + '. Sprawdź, czy skrypt działa na właściwym koncie Google.');
+    dane = JSON.parse(x.getBlob().getDataAsString('UTF-8')).docs;
+    if (!dane || !dane['settings/main']) throw new Error('Plik ' + PRZENIESIENIE + ' jest niepełny.');
+  }
+  if (!p.getProperty('KLUCZ')) p.setProperty('KLUCZ', (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''));
+  if (!p.getProperty('FOLDER')) p.setProperty('FOLDER', DriveApp.createFolder('Stan narzędzi').getId());
+  const folder = DriveApp.getFolderById(p.getProperty('FOLDER'));
+  if (!p.getProperty('BAZA')) {
+    const docs = dane || {}, v = {}; Object.keys(docs).forEach(k => { v[k] = 1; });
+    p.setProperty('BAZA', folder.createFile(PLIK, JSON.stringify({ rev: 1, v: v, docs: docs }), 'application/json').getId());
+    folder.createFile('kopia-start.json', JSON.stringify({ rev: 1, v: v, docs: docs }), 'application/json');
+  }
+  if (!p.getProperty('POLACZENIE')) {
+    const c = SpreadsheetApp.create('Stan narzędzi - POLACZENIE (nie udostepniaj)'), s = c.getSheets()[0];
+    s.setName('Połączenie').getRange(1, 1, 5, 2).setValues([
+      ['Kod dostępu do danych. Nie udostępniaj tego pliku.', ''],
+      ['1. Tu wklej adres aplikacji internetowej (z okna Wdróż):', ''],
+      ['2. Klucz (nie zmieniaj):', p.getProperty('KLUCZ')],
+      ['3. KOD POŁĄCZENIA, skopiuj go do aplikacji:', ''],
+      ['Nowy telefon: otwórz aplikację, wklej kod i naciśnij Połącz.', '']]);
+    s.getRange(4, 2).setFormula('=B2&"|"&B3');
+    s.setColumnWidth(1, 420).setColumnWidth(2, 620);
+    DriveApp.getFileById(c.getId()).moveTo(folder);
+    p.setProperty('POLACZENIE', c.getId());
+  }
+  const b = czytaj_(), n = Object.keys(b.docs).filter(k => k.indexOf('tools/') === 0).length;
+  // zmieniony nagłówek zatrzymuje zapis do arkusza ze starej wersji aplikacji
+  try { Object.keys(ZAKLADKI).forEach(z => { const s = zakladka_(b, z); s.getRange(1, ZAKLADKI[z]).setValue(NAGLOWEK); }); } catch (x) { console.log('Arkusz: ' + x); }
+  console.log('Gotowe. Sztuk w bazie: ' + n + '. Folder: ' + folder.getUrl());
+  console.log('Plik z kodem połączenia: ' + SpreadsheetApp.openById(p.getProperty('POLACZENIE')).getUrl());
+}
+
+function doGet() { return ContentService.createTextOutput('Skrypt aplikacji Stan narzędzi działa.'); }
+
+function doPost(e) {
+  let w;
+  try {
+    const q = JSON.parse(e.postData.contents), klucz = P().getProperty('KLUCZ');
+    if (!klucz || q.k !== klucz) w = { ok: false, err: 'klucz' };
+    else if (q.op === 'etykiety') w = etykiety_(q);
+    else {
+      const f = { info: info_, sync: sync_, lista: lista_, przywroc: przywroc_, odczyt: odczyt_, zapis: zapis_, gemini: gemini_ }[q.op];
+      if (!f) w = { ok: false, err: 'wersja' };
+      else { const lock = LockService.getScriptLock(); lock.waitLock(25000); try { w = f(q); } finally { lock.releaseLock(); } }
+    }
+  } catch (x) { w = { ok: false, err: 'blad', opis: String(x && x.message || x) }; }
+  return ContentService.createTextOutput(JSON.stringify(w)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ---------- baza: jeden plik JSON, każdy wpis ma numer wersji ---------- */
+function plikBazy_() {
+  const f = DriveApp.getFileById(P().getProperty('BAZA'));
+  if (f.isTrashed()) throw new Error('Plik z bazą jest w koszu na Dysku. Przywróć go: ' + PLIK);
+  return f;
+}
+function czytaj_() {
+  const b = JSON.parse(plikBazy_().getBlob().getDataAsString('UTF-8'));
+  if (!b || !b.docs || !b.v || !b.rev) throw new Error('Plik z bazą jest uszkodzony. Przywróć starszą kopię.');
+  return b;
+}
+function folder_() {
+  const f = DriveApp.getFolderById(P().getProperty('FOLDER'));
+  if (f.isTrashed()) throw new Error('Folder na kopie jest w koszu na Dysku.');
+  return f;
+}
+function pisz_(b) {
+  const t = JSON.stringify(b); plikBazy_().setContent(t);
+  try {
+    const f = folder_(), n = 'kopia-' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd') + '.json', i = f.getFilesByName(n);
+    if (i.hasNext()) i.next().setContent(t); else f.createFile(n, t, 'application/json');
+    kopie_(f).slice(ILE_KOPII).forEach(x => x.setTrashed(true)); P().deleteProperty('KOPIA_ERR');
+  } catch (x) { P().setProperty('KOPIA_ERR', String(x && x.message || x)); }
+}
+const SCIEZKA = /^(?:(?:tools|service)\/[\w-]{1,80}|settings\/main)$/;
+
+/** zmiany: [{p: ścieżka, d: treść albo null, b: wersja znana telefonowi}]. Odsyła wszystko, co zmieniło się od q.od. */
+function sync_(q) {
+  const b = czytaj_(), konf = [], zm = q.zmiany || []; let ile = 0;
+  zm.forEach(z => {
+    if (!SCIEZKA.test(z.p) || (z.d !== null && (typeof z.d !== 'object' || Array.isArray(z.d)))) throw new Error('Niepoprawny wpis ' + z.p);
+    const jest = b.docs[z.p] || null;
+    if (JSON.stringify(jest) === JSON.stringify(z.d)) return;           // powtórzony zapis po zerwanym połączeniu
+    if ((b.v[z.p] || 0) !== (z.b || 0)) { konf.push(z.p); return; }      // ktoś zmienił ten sam wpis na innym urządzeniu
+    if (!ile++) b.rev++;
+    if (z.d === null) delete b.docs[z.p]; else b.docs[z.p] = z.d;
+    b.v[z.p] = b.rev;
+  });
+  if (ile) pisz_(b);
+  const od = +q.od || 0, wyslane = {}; zm.forEach(z => { wyslane[z.p] = 1; });
+  const v = {}, docs = {};
+  Object.keys(b.v).forEach(k => { if (b.v[k] > od || wyslane[k]) { v[k] = b.v[k]; docs[k] = b.docs[k] || null; } });
+  return Object.assign(info_(), { rev: b.rev, v: v, docs: docs, konf: konf });
+}
+function info_() {
+  const p = P(), f = folder_();
+  return { ok: true, wer: WERSJA, folder: f.getUrl(), folderNazwa: f.getName(), gemini: !!p.getProperty('GEMINI'), kopiaErr: p.getProperty('KOPIA_ERR') || '' };
+}
+function kopie_(f) {
+  const o = [], i = f.getFiles();
+  while (i.hasNext()) { const x = i.next(); if (/^kopia-\d{4}-\d\d-\d\d.*\.json$/.test(x.getName())) o.push(x); }
+  return o.sort((a, b) => a.getName() < b.getName() ? 1 : -1);
+}
+function lista_() { return { ok: true, kopie: kopie_(folder_()).map(x => ({ id: x.getId(), nazwa: x.getName() })) }; }
+function przywroc_(q) {
+  const f = folder_(), x = kopie_(f).filter(z => z.getId() === q.id)[0]; if (!x) return { ok: false, err: 'brak' };
+  const s = JSON.parse(x.getBlob().getDataAsString('UTF-8')); if (!s.docs || !s.docs['settings/main']) throw new Error('Ta kopia jest uszkodzona.');
+  let b = { rev: s.rev || 1, v: {}, docs: {} };
+  const surowe = plikBazy_().getBlob().getDataAsString('UTF-8');
+  f.createFile('kopia-' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd-HHmmss') + '-przed-zmiana.json', surowe, 'application/json');
+  try { b = JSON.parse(surowe); } catch (e) { b.rev = Date.now(); }
+  const rev = Math.max(b.rev, s.rev || 1) + 1, v = {};
+  Object.keys(b.v).concat(Object.keys(s.docs)).forEach(k => { v[k] = rev; });
+  pisz_({ rev: rev, v: v, docs: s.docs });
+  return { ok: true };
+}
+
+/* ---------- arkusz: adres jest w ustawieniach aplikacji, zapis tylko do trzech zakładek z danymi ---------- */
+function zakladka_(b, nazwa) {
+  const u = b.docs['settings/main'], id = u && u.sheet && u.sheet.id;
+  if (!id) throw new Error('Brak adresu arkusza w ustawieniach');
+  if (!ZAKLADKI[nazwa]) throw new Error('Nieznana zakładka ' + nazwa);
+  const s = SpreadsheetApp.openById(id).getSheetByName(nazwa); if (!s) throw new Error('W arkuszu nie ma zakładki ' + nazwa);
+  return s;
+}
+function odczyt_(q) {
+  const s = zakladka_(czytaj_(), q.tab), w = ZAKLADKI[q.tab], v = s.getRange(1, w - 1, Math.max(1, s.getLastRow()), 2).getDisplayValues();
+  if (v[0][1] === NAGLOWEK) v[0][1] = 'Kontrola';
+  while (v.length > 1 && !v[v.length - 1][0] && !v[v.length - 1][1]) v.pop();
+  return { ok: true, values: v };
+}
+function zapis_(q) {
+  const s = zakladka_(czytaj_(), q.tab), w = ZAKLADKI[q.tab], r = +q.wiersz, x = q.values;
+  if (!(r >= 2) || !Array.isArray(x) || !x.length || x.some(y => !Array.isArray(y) || y.length !== w)) throw new Error('Niepoprawny zapis do arkusza');
+  const brak = r + x.length - 1 - s.getMaxRows(); if (brak > 0) s.insertRowsAfter(s.getMaxRows(), brak + 500);
+  s.getRange(r, 1, x.length, w).setValues(x); return { ok: true };
+}
+
+/* ---------- odczyt etykiet: Google Gemini, klucz tylko w tym skrypcie ---------- */
+function gemini_(q) {
+  const k = String(q.klucz || '').trim(); if (!k) { P().deleteProperty('GEMINI'); return { ok: true, gemini: false }; }
+  const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', { headers: { 'x-goog-api-key': k }, muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) return { ok: false, err: 'gemini', opis: 'Google odrzucił ten klucz (kod ' + r.getResponseCode() + ').' };
+  P().setProperty('GEMINI', k); return { ok: true, gemini: true };
+}
+function etykiety_(q) {
+  const k = P().getProperty('GEMINI'); if (!k) return { ok: false, err: 'bezklucza' };
+  const o = (q.obrazy || []).slice(0, 4); if (!o.length) throw new Error('Brak zdjęcia');
+  const tresc = JSON.stringify({
+    contents: [{ role: 'user', parts: o.map(d => ({ inline_data: { mime_type: 'image/jpeg', data: d } })).concat([{ text: String(q.polecenie).slice(0, 20000) }]) }],
+    generationConfig: { responseMimeType: 'application/json' } });
+  const wl = P().getProperty('MODEL'); let kod = 0;
+  const lista = (wl ? [wl] : []).concat(MODELE);
+  for (let i = 0; i < lista.length; i++) {
+    const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + lista[i] + ':generateContent', { method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': k }, payload: tresc, muteHttpExceptions: true });
+    kod = r.getResponseCode();
+    if (kod === 200) {
+      const c = (JSON.parse(r.getContentText()).candidates || [])[0], t = ((c && c.content && c.content.parts) || []).filter(x => x.text && !x.thought).map(x => x.text).join('');
+      return t ? { ok: true, tekst: t, model: lista[i] } : { ok: false, err: 'pusto' };
+    }
+    if ([404, 429, 500, 503].indexOf(kod) < 0) break;
+  }
+  return { ok: false, err: kod === 429 ? 'limit' : 'gemini', opis: 'Gemini odpowiedział kodem ' + kod + '.' };
+}

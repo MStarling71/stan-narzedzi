@@ -1,1 +1,31 @@
-# stan-narzedzi
+# Stan narzędzi
+
+Ewidencja narzędzi CNC: przyjęcia ze zdjęcia etykiety, wydania na maszyny, ostrzenie z protokołem PDF, zużycie i raport kosztów.
+Działa w przeglądarce telefonu i komputera, także bez internetu.
+
+**To repozytorium zawiera sam kod.** Dane są w telefonie i na prywatnym Dysku Google właściciela.
+
+## Budowa
+
+| Plik | Rola |
+|---|---|
+| `index.html`, `app.js` | widoki i obsługa |
+| `logic.js` | obliczenia, raporty, układ arkusza |
+| `dysk.js` | pamięć telefonu i synchronizacja ze skryptem Google |
+| `skrypt-google.txt` | skrypt Google Apps Script: baza, kopie, arkusz, odczyt etykiet |
+| `sw.js`, `manifest.webmanifest` | praca bez internetu i ikona na telefonie |
+
+## Dane
+
+- Baza to jeden plik JSON w folderze „Stan narzędzi”. Telefon wysyła tylko zmienione wpisy, więc pusty telefon niczego nie kasuje.
+- Każdego dnia ze zmianami powstaje kopia. Na Dysku zostaje ostatnich 90.
+- Dostęp chroni klucz, który tworzy funkcja `start`. Klucz i kod połączenia nigdy nie trafiają do repozytorium.
+- Etykiety odczytuje Google Gemini. Klucz API jest zapisany tylko w skrypcie Google. Model można zmienić właściwością skryptu `MODEL`.
+
+## Instalacja
+
+1. **Settings > Pages**: Branch `main`, folder `/ (root)`, zapisz.
+2. Otwórz adres strony i wykonaj **Pierwszą konfigurację** pokazaną w aplikacji.
+3. Android (Chrome): menu ⋮ > **Dodaj do ekranu głównego**. iPhone (Safari): **Udostępnij** > **Do ekranu początkowego**.
+
+Po każdej zmianie plików podnieś numer `V` w `sw.js`.
