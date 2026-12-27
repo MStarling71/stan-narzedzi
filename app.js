@@ -1,7 +1,7 @@
 {
 const $ = s => document.querySelector(s), view = $('#view'), dlg = $('#dlg'), body = $('#dbody');
 const h = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const CFG0 = { machines: ['AXYZ', 'Seron', 'Kimla', 'Mecal', 'Makita', 'Felder'], company: '', city: '', place: '', contact: '', mins: [] };
+const CFG0 = { machines: ['AXYZ', 'Seron', 'Kimla', 'Mecal', 'Makita', 'Felder'], company: '', city: '', place: '', contact: '', mins: [], dost: {}, lista: [], zam: [] };
 let db, mcp, syncT, syncing = false, again = false, sy = { s: '', t: '' }, sample, downloads, imgLim, live = false, dead = '', tools = [], cfg = CFG0, cfgLive = false, svcs = [], before = null, toastT, ctl, busy = false;
 const S = { tab: 'stan', q: '', f: 'stock', ty: '', D: '', dd: '', l1: '', l2: '', L1: '', L2: '', fo: false, m: '', per: '', draft: [], doc: '', sv: { name: '', who: '' } };
 const KEY = 'narzedzia-ui';
@@ -41,7 +41,7 @@ async function commit(ops, msg) {
   if (busy) return false; busy = true; const undo = [];
   try {
     for (const [path, d] of ops) {
-      const [c, id] = path.split('/'), old = (c === 'tools' ? tools : svcs).find(x => x.id === id);
+      const [c, id] = path.split('/'), old = c === 'settings' ? cfg : (c === 'tools' ? tools : svcs).find(x => x.id === id);
       const ref = db.doc(path); d ? await ref.set(strip(d)) : await ref.delete();
       undo.unshift([path, old ? strip(old) : null]);
     }
@@ -76,6 +76,9 @@ async function readTab(tab) {
   const v = p?.values; if (!p?.range || !Array.isArray(v) || v[0]?.[0] !== 'ID' || v[0]?.[1] !== 'Kontrola') throw { bad: 1 };
   return v.slice(1);
 }
+// pola „Zamówione” kliknięte w arkuszu
+async function klikArk(zm) { const p = orderKlik(tools, cfg, zm, today()); if (p && await saveCfg(p)) toast('Z arkusza: zmieniono zamówione pozycje.'); }
+setInterval(async () => { if (document.hidden || !live || syncing || busy || Dysk.left() || !(Dysk.con.wer >= 3)) return; const r = await Dysk.call('klik'); if (r.ok && r.zmiany.length) syncSheet(); }, 90000);
 async function syncSheet() {
   if (!cfg.sheet?.id || !live || !tools.length) return; if (!mcp) { sy = { s: 'err', t: 'Google Sheets jest niedostępne w tym widoku.' }; return showSync(); }
   if (syncing || busy) { again = true; if (!syncing) syncSoon(); return; } syncing = true; again = false; sy = { s: 'run' }; showSync();
@@ -85,8 +88,8 @@ async function syncSheet() {
       const w = HEAD[tab].length, plan = sheetPlan(await readTab(tab), T[tab], w);
       for (const c of plan) await mcp.callTool(GS, 'update_values', { spreadsheetId: cfg.sheet.id, range: `'${tab}'!A${c.row}:${colName(w)}${c.row + c.values.length - 1}`, values: c.values.map(r => r.map(sheetCell)) });
     }
-    const nowy = (Dysk.con.wer || 1) >= 2; if (nowy) await Dysk.zestaw(() => zestawienie(tools, svcs, cfg, today().slice(0, 4)));
-    const d = new Date(); nPow = 0; sy = { s: 'ok', t: `${pad(d.getHours())}:${pad(d.getMinutes())}` + (nowy ? '' : '. Zestawienie: zaktualizuj skrypt Google w Ustawieniach.') };
+    const nowy = (Dysk.con.wer || 1) >= 3; if (Dysk.con.wer >= 2) await Dysk.zestaw(() => zestawienie(tools, svcs, cfg, today().slice(0, 4), nowy), klikArk);
+    const d = new Date(); nPow = 0; sy = { s: 'ok', t: `${pad(d.getHours())}:${pad(d.getMinutes())}` + (nowy ? '' : '. Nowe funkcje arkusza: zaktualizuj skrypt Google w Ustawieniach.') };
   } catch (e) { sy = { s: 'err', t: GERR(e) }; } finally { syncing = false; showSync(); if (again && sy.s === 'ok') syncSoon(); else if (sy.s === 'err' && nPow < 3) { nPow++; clearTimeout(syncT); syncT = setTimeout(syncSheet, 20000 * nPow); } }
 }
 
@@ -176,7 +179,7 @@ const V = {
   przyj() {
     const d = S.draft, n = sum(d, x => x.qty);
     view.innerHTML = `<div class="st">${photoBtn('ph', 'Zrób zdjęcie', true)}${imgLim ? '<p class="m">Najlepiej 1–4 etykiety na zdjęciu, z bliska. Z galerii można wybrać kilka zdjęć naraz.</p>' : '<p class="warn">Odczyt zdjęć nie jest dostępny w tym widoku. Dodaj pozycje ręcznie.</p>'}<div id="rd"></div><button class="b w" data-a="add">Dodaj pozycję ręcznie</button></div>
-${d.length ? `<section><h2>Do sprawdzenia</h2><ul class="li">${d.map(dcard).join('')}</ul><div class="st" style="padding-top:14px"><label class="f">Nr faktury lub WZ (opcjonalnie)<input id="doc" value="${h(S.doc)}"></label>${dateF('recd', d.some(x => x.to) ? 'Data przyjęcia i wydania' : 'Data przyjęcia', recD)}<button class="b p w big" data-a="recv">${d.every(x => x.to) ? 'Przyjmij i wydaj' : 'Dodaj na stan'}: ${n} szt.</button><button class="b w r" data-a="clr">Odrzuć listę</button></div></section>` : ''}`;
+${d.length ? `<section><h2>Do sprawdzenia</h2><ul class="li">${d.map(dcard).join('')}</ul><div class="st" style="padding-top:14px"><label class="f">Nr faktury lub WZ (opcjonalnie)<input id="doc" value="${h(S.doc)}"></label><label class="f">Dostawca (opcjonalnie)<input id="rdost" list="dostl" value="${h(S.dost || '')}"></label>${dostL()}${dateF('recd', d.some(x => x.to) ? 'Data przyjęcia i wydania' : 'Data przyjęcia', recD)}<button class="b p w big" data-a="recv">${d.every(x => x.to) ? 'Przyjmij i wydaj' : 'Dodaj na stan'}: ${n} szt.</button><button class="b w r" data-a="clr">Odrzuć listę</button></div></section>` : ''}`;
   },
   serw() {
     const P = tools.filter(t => t.loc === PREP), O = svcs.filter(s => !s.closed).sort((a, b) => b.date.localeCompare(a.date)), C = svcs.filter(s => s.closed).sort((a, b) => b.date.localeCompare(a.date)), stray = tools.filter(t => t.loc === SHARP && !svcs.some(s => s.id === t.svc));
@@ -189,14 +192,14 @@ ${C.length ? `<details><summary>Zakończone protokoły (${C.length})</summary><u
   rap() {
     const Y = today().slice(0, 4), years = [...new Set([Y, ...tools.filter(isGone).map(yearOf).filter(Boolean)])].sort().reverse(); if (!['3', '12', 'all', ...years].includes(S.per)) S.per = Y;
     const yr = years.includes(S.per), from = S.per === 'all' || yr ? S.per : (() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - (+S.per - 1)); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-01`; })();
-    const u = usage(tools, from), act = tools.filter(t => !isGone(t)), low = lowStock(tools, cfg.mins), sh = tools.flatMap(t => t.sharps || []).filter(x => from === 'all' || (yr ? x.t.startsWith(from) : x.t >= from)), shv = sum(sh, x => x.c);
+    const u = usage(tools, from), act = tools.filter(t => !isGone(t)), zr = orderRows(tools, cfg), sh = tools.flatMap(t => t.sharps || []).filter(x => from === 'all' || (yr ? x.t.startsWith(from) : x.t >= from)), shv = sum(sh, x => x.c);
     const bars = (a, lab) => { const mx = Math.max(1, ...a.map(x => x.v)); return a.map(x => `<div class="bar"><span>${h(lab ? lab(x.k) : x.k)}</span><i style="width:${Math.max(1, x.v / mx * 100)}%${TONE[x.k] ? ';background:' + TONE[x.k] : ''}"></i><span>${zl0(x.v)} · ${x.n} szt.</span></div>`).join('') || '<p class="m">Brak danych w tym okresie.</p>'; };
     const MO = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'];
     view.innerHTML = `<select class="i" id="per" aria-label="Okres">${[...years.map(y => [y, 'Rok ' + y]), ['3', 'Ostatnie 3 miesiące'], ['12', 'Ostatnie 12 miesięcy'], ['all', 'Cały okres']].map(([k, t]) => `<option value="${k}"${S.per === k ? ' selected' : ''}>${t}</option>`).join('')}</select>
 <section><div class="kp"><p><strong class="r">${zl0(u.v)}</strong><span class="m">zużyte i złamane, ${u.n} szt.</span></p><p><strong>${zl0(sum(act, t => t.price))}</strong><span class="m">wartość sprawnych dziś, ${act.length} szt.</span></p>${shv || sh.length ? `<p><strong>${zl0(shv)}</strong><span class="m">koszt ostrzenia, ${sh.length} szt.</span></p>` : ''}</div>
 ${!yr && S.per !== 'all' && u.und ? `<p class="warn" style="margin-top:12px">${u.und} wycofanych szt. (${zl0(u.undV)}) ma tylko rok zużycia, bez miesiąca, i nie wchodzi do tego okresu. Wybierz cały rok.</p>` : ''}${u.nop ? `<p class="m" style="margin-top:8px">${u.nop} szt. bez ceny liczone jako 0 zł.</p>` : ''}</section>
 <section><h2>Koszt na maszynę</h2>${bars(u.mach)}</section><section><h2>Koszt w miesiącach</h2>${bars(u.month, k => k.endsWith('-99') ? 'bez miesiąca' + (k.startsWith('0') ? '' : ' ' + k.slice(0, 4)) : MO[+k.slice(5) - 1] + ' ' + k.slice(0, 4))}</section><section class="sy"><h2>Najdroższe w zużyciu</h2>${bars(u.sym)}</section><section><h2>Powód wycofania</h2>${bars(u.why)}</section>
-<section><h2>Do zamówienia</h2>${low.length ? `<ul class="li">${low.map(x => `<li><button class="t" data-a="group" data-v="${h(x.k)}"><span><b>${h(x.sym)}</b><br><span class="m">jest ${x.have}, minimum ${x.min}</span></span><span class="n">${x.need}</span></button></li>`).join('')}</ul><button class="b w" data-a="copy">Kopiuj listę</button>` : `<p class="m">${cfg.mins.length ? 'Wszystkie pozycje z ustawionym minimum są powyżej progu.' : 'Ustaw minimum w karcie narzędzia, a pojawi się tu, gdy zacznie brakować.'}</p>`}</section>
+${zamHtml(zr)}
 ${downloads ? '<section><button class="b w" data-a="csv">Pobierz cały stan jako CSV (Excel)</button></section>' : ''}`;
   },
 };
@@ -219,6 +222,9 @@ function groupDlg(k) {
   const t = g.u[0], mn = cfg.mins.find(m => m.k === k)?.n || 0, st = g.u.filter(isShelf), O = { stock: 0, mach: 1, sharp: 2, gone: 3 };
   open(g.sym, `<div class="st">${sil(t)}<p>${h(t.type)}<br><span class="m">${h(dims(t))}${t.code ? '<br>kod ' + h([...new Set(g.u.map(x => x.code).filter(Boolean))].join(', ')) : ''}</span></p><div class="g2"><button class="b p" data-a="issue" data-k="${h(k)}"${st.length ? '' : ' disabled'}>Wydaj</button><button class="b" data-a="more" data-v="${h(k)}">Przyjmij kolejne</button></div>
 <div class="row box"><div class="gr"><b>Minimum w magazynie</b><br><span class="m">jest ${st.length} szt.</span></div><div class="qty"><button data-a="min" data-n="-1" aria-label="Mniej">−</button><b id="mn">${mn}</b><button data-a="min" data-n="1" aria-label="Więcej">+</button></div></div>
+<div class="row box"><div class="gr"><b>Dodaj do zamówienia</b><br><span class="m">ponad minimum</span></div><div class="qty"><button data-a="man" data-n="-1" aria-label="Mniej">−</button><b id="mz">${cfg.lista.find(x => x.k === k)?.n || 0}</b><button data-a="man" data-n="1" aria-label="Więcej">+</button></div></div>
+<label class="f">Dostawca<input id="g-dost" list="dostl" autocomplete="off" value="${h(dostOf(cfg, k))}"></label>${dostL()}
+${openZ(cfg, k).map(z => `<p class="warn">Zamówione ${pl(z.d)}: ${z.n} szt.${z.got ? `, przyszło ${z.got}` : ''}${z.nr ? ', ' + h(z.nr) : ''}</p>`).join('')}${openZ(cfg, k).length ? `<button class="b w" data-a="zcof" data-v="${h(k)}">Cofnij „zamówione”</button>` : ''}
 <ul class="li">${[...g.u].sort((a, b) => O[place(a, cfg)] - O[place(b, cfg)] || a.loc.localeCompare(b.loc)).map(x => `<li><button class="t" data-a="unit" data-v="${h(x.id)}"><span>${tag(x.loc)} ${h(isGone(x) ? x.why || '' : x.cond)}${actTxt(x) ? ' · ' + h(actTxt(x)) : ''}<br><span class="m">${h([isGone(x) ? pl(x.end) || (yearOf(x) && 'zużyty w ' + yearOf(x)) : x.iss ? 'wydany ' + pl(x.iss) : '', x.note].filter(Boolean).join(' · '))}</span></span><span class="m">${x.price != null ? zl(x.price) : 'bez ceny'}</span></button></li>`).join('')}</ul></div>`, { w: 'group', k });
 }
 function unitDlg(id) {
@@ -248,7 +254,7 @@ function drawIssue() {
   $('#ic').innerHTML = sel ? `<div class="st">${P ? '' : `<div class="pick" role="group" aria-label="Maszyna">${cfg.machines.map(m => `<button data-a="im" data-v="${h(m)}" aria-pressed="${cur.m === m}">${h(m)}</button>`).join('')}</div>`}${sel.u.length > 1 && !cur.pid ? `<div class="row"><span class="gr">Ile sztuk</span><div class="qty"><button data-a="iqn" data-n="-1" aria-label="Mniej">−</button><b>${cur.n}</b><button data-a="iqn" data-n="1" aria-label="Więcej">+</button></div></div>` : ''}${dateF('idate', P ? 'Data odłożenia' : 'Data wydania', cur.d)}<button class="b p w big" data-a="igo"${cur.m ? '' : ' disabled'}>${P ? 'Odłóż do ostrzenia' : cur.m ? `Wydaj ${cur.n} szt. na ${h(cur.m)}` : 'Wybierz maszynę'}</button></div>` : '';
 }
 function settings() {
-  open('Ustawienia', `<div class="st"><label class="f">Maszyny, każda w osobnej linii<textarea id="s-m" rows="7">${h(cfg.machines.join('\n'))}</textarea></label><h3>Dane na protokole</h3><label class="f">Firma<input id="s-c" value="${h(cfg.company)}"></label><label class="f">Miejscowość<input id="s-ci" value="${h(cfg.city)}"></label><label class="f">Miejsce odbioru i zwrotu<input id="s-p" value="${h(cfg.place)}"></label><label class="f">Osoba odpowiedzialna<input id="s-o" value="${h(cfg.contact)}"></label><button class="b p w" data-a="ssave">Zapisz</button>${cfg.sheet?.id ? `<h3>Arkusz Google</h3><p class="m">Aplikacja sama przepisuje każdą zmianę do arkusza. Zmiany wpisane ręcznie w arkuszu nie wracają do aplikacji.</p><a class="b w" style="text-align:center;text-decoration:none;color:inherit" href="https://docs.google.com/spreadsheets/d/${encodeURIComponent(cfg.sheet.id)}/edit" target="_blank" rel="noopener">Otwórz arkusz z danymi</a>${/^https:\/\/docs\.google\.com\//.test(Dysk.con.zest || '') ? `<a class="b p w" style="text-align:center;text-decoration:none" href="${h(Dysk.con.zest)}" target="_blank" rel="noopener">Otwórz zestawienie</a>` : (Dysk.con.wer || 1) < 2 ? '<p class="warn">Aby powstało zestawienie z zakładkami maszyn i magazynu, zaktualizuj skrypt Google (niżej).</p>' : ''}<button class="b w" data-a="sync">Synchronizuj arkusze</button>` : ''}${dyskHtml()}</div>`, { w: 'set' });
+  open('Ustawienia', `<div class="st"><label class="f">Maszyny, każda w osobnej linii<textarea id="s-m" rows="7">${h(cfg.machines.join('\n'))}</textarea></label><h3>Dane na protokole</h3><label class="f">Firma<input id="s-c" value="${h(cfg.company)}"></label><label class="f">Miejscowość<input id="s-ci" value="${h(cfg.city)}"></label><label class="f">Miejsce odbioru i zwrotu<input id="s-p" value="${h(cfg.place)}"></label><label class="f">Osoba odpowiedzialna<input id="s-o" value="${h(cfg.contact)}"></label><button class="b p w" data-a="ssave">Zapisz</button>${cfg.sheet?.id ? `<h3>Arkusz Google</h3><p class="m">Aplikacja sama przepisuje każdą zmianę do arkusza. Zmiany wpisane ręcznie w arkuszu nie wracają do aplikacji.</p><a class="b w" style="text-align:center;text-decoration:none;color:inherit" href="https://docs.google.com/spreadsheets/d/${encodeURIComponent(cfg.sheet.id)}/edit" target="_blank" rel="noopener">Otwórz arkusz z danymi</a>${/^https:\/\/docs\.google\.com\//.test(Dysk.con.zest || '') ? `<a class="b p w" style="text-align:center;text-decoration:none" href="${h(Dysk.con.zest)}" target="_blank" rel="noopener">Otwórz zestawienie</a>` : ''}${(Dysk.con.wer || 1) < 3 ? '<p class="warn">Zaktualizuj skrypt Google (niżej), aby działało zestawienie i zaznaczanie zamówionych pozycji w arkuszu.</p>' : ''}<button class="b w" data-a="sync">Synchronizuj arkusze</button>` : ''}${dyskHtml()}</div>`, { w: 'set' });
 }
 
 // ---------- Dysk Google ----------
@@ -278,6 +284,38 @@ async function pdf(id) {
     const b = await new Promise(r => c.toBlob(r, 'image/jpeg', .9)); pages.push({ w: W, h: H, data: new Uint8Array(await b.arrayBuffer()) });
   }
   await save(`Protokol_${s.date}_${id.slice(-4)}.pdf`, new Blob([pdfFromJpegs(pages)], { type: 'application/pdf' }));
+}
+// ---------- zamówienia ----------
+const dosty = () => [...new Set(Object.values(cfg.dost))].filter(Boolean).sort((a, b) => a.localeCompare(b)), dostL = () => `<datalist id="dostl">${dosty().map(x => `<option value="${h(x)}">`).join('')}</datalist>`;
+const zamHtml = rows => {
+  const L = rows.filter(r => r.left), O = rows.filter(r => r.ord), by = new Map(), nrs = new Map(); L.forEach(r => { if (!by.has(r.dost)) by.set(r.dost, []); by.get(r.dost).push(r); }); openZ(cfg).forEach(z => { if (z.nr) { if (!nrs.has(z.nr)) nrs.set(z.nr, []); nrs.get(z.nr).push(z); } });
+  const li = (r, n) => `<li><button class="t" data-a="group" data-v="${h(r.k)}"><span><b>${h(r.sym)}</b><br><span class="m">jest ${r.have}${r.min ? `, minimum ${r.min}` : ''}${r.man ? `, dodane ręcznie ${r.man}` : ''}</span></span><span class="n">${n}</span></button></li>`;
+  return `<section><h2>Do zamówienia</h2>${[...by].sort((a, b) => !a[0] - !b[0] || a[0].localeCompare(b[0])).map(([d, a]) => `<div class="box st" style="margin-bottom:12px"><h3>${h(d || 'Bez dostawcy')}</h3><ul class="li">${a.map(r => li(r, r.left)).join('')}</ul><button class="b p w" data-a="zam" data-v="${h(d)}">Utwórz zamówienie</button></div>`).join('') || '<p class="m">Nic nie czeka na zamówienie. Pozycje pojawią się, gdy spadną poniżej minimum albo dodasz je w karcie narzędzia.</p>'}
+${O.length ? `<h3 style="margin-top:16px">Zamówione, czekają na dostawę</h3><ul class="li">${O.map(r => li(r, r.ord)).join('')}</ul>` : ''}${[...nrs].map(([nr, a]) => `<div class="row" style="padding:8px 0"><span class="gr">${h(nr)}<br><span class="m">${h([a[0].dost, pl(a[0].d)].filter(Boolean).join(', '))}</span></span><button class="b" data-a="zpdf" data-v="${h(nr)}">PDF</button></div>`).join('')}
+${L.length ? '<button class="b w" data-a="copy">Kopiuj listę</button>' : ''}<button class="b w" data-a="dost" style="margin-top:8px">Przypisz dostawców</button></section>`;
+};
+function zamDlg(d) {
+  const it = orderRows(tools, cfg).filter(r => r.left && r.dost === d).map(r => ({ k: r.k, sym: r.sym, n: r.left })); if (!it.length) return;
+  open('Nowe zamówienie', `<div class="st"><label class="f">Dostawca<input id="z-d" list="dostl" autocomplete="off" value="${h(d)}"></label>${dostL()}${d ? '' : '<p class="m">Wpisany dostawca zapisze się przy symbolach z tej listy. Pozycje od innego dostawcy ustaw na 0.</p>'}<ul class="li" id="zl"></ul><label class="f">Uwagi na zamówieniu<input id="z-u" value="Proszę o potwierdzenie zamówienia, ceny i terminu dostawy."></label><button class="b p w big" data-a="zgo" data-n="1">Utwórz i pobierz PDF</button><button class="b w" data-a="zgo">Oznacz jako zamówione, bez PDF</button></div>`, { w: 'zam', it }); zamL();
+}
+const zamL = () => { $('#zl').innerHTML = cur.it.map((x, i) => `<li class="row" style="padding:8px 0"><b class="gr" style="overflow-wrap:anywhere">${h(x.sym)}</b><div class="qty"><button data-a="zq" data-v="${i}" data-n="-1" aria-label="Mniej">−</button><b>${x.n}</b><button data-a="zq" data-v="${i}" data-n="1" aria-label="Więcej">+</button></div></li>`).join(''); };
+function dostDlg() { open('Dostawcy', `<div class="st"><label class="f">Dostawca<input id="d-n" list="dostl" autocomplete="off"></label>${dostL()}<label class="f">Szukaj symbolu<input id="d-q" type="search" autocapitalize="characters" autocomplete="off"></label><label class="row"><input type="checkbox" id="d-b" checked style="width:22px;height:22px"> <span>tylko bez dostawcy</span></label><button class="b w" data-a="dall">Zaznacz widoczne</button><ul class="li" id="dl"></ul><button class="b p w big" data-a="dsav" style="position:sticky;bottom:0">Przypisz</button></div>`, { w: 'dost', on: new Set() }); dostDraw(); }
+const dostVis = () => { const q = norm($('#d-q').value), b = $('#d-b').checked; return groups(tools).filter(g => g.k.includes(q) && (!b || !dostOf(cfg, g.k))).sort((x, y) => x.sym.localeCompare(y.sym)); };
+function dostDraw() { const a = dostVis(); $('#dl').innerHTML = a.map(g => `<li><label class="row" style="padding:10px 0"><input type="checkbox" data-dk="${h(g.k)}"${cur.on.has(g.k) ? ' checked' : ''} style="width:22px;height:22px;flex:none"><span class="gr" style="overflow-wrap:anywhere"><b>${h(g.sym)}</b><br><span class="m">${h(dostOf(cfg, g.k) || 'bez dostawcy')}</span></span></label></li>`).join('') || '<li class="m" style="padding:14px 0">Brak symboli.</li>'; $('[data-a=dsav]').textContent = `Przypisz (${cur.on.size})`; }
+async function zamPdf(nr) {
+  const it = cfg.zam.filter(z => z.nr === nr); if (!it.length) return; const W = 1240, H = 1754, M = 94, per = 15, n = Math.ceil(it.length / per), pages = [], ex = new Map(groups(tools).map(g => [g.k, g.u]));
+  for (let p = 0; p < n; p++) {
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.textBaseline = 'middle';
+    const tx = (t, x, y, f = 23, o = {}) => { t = String(t ?? ''); const F = () => { g.font = `${o.w || 400} ${f}px Arial,Helvetica,sans-serif`; }; F(); g.textAlign = o.al || 'left'; g.fillStyle = o.c || '#15181a'; while (o.mx && g.measureText(t).width > o.mx && f > 13) { f--; F(); } g.fillText(t, x, y, o.mx); };
+    const wrap = (t, x, y, mx, f = 23) => { g.font = `400 ${f}px Arial,Helvetica,sans-serif`; let l = ''; for (const w of String(t).split(/\s+/)) { if (l && g.measureText(l + ' ' + w).width > mx) { tx(l, x, y, f, { mx }); y += f * 1.4; l = w; } else l = l ? l + ' ' + w : w; } if (l) tx(l, x, y, f, { mx }); return y + f * 1.4; }, S2 = '#5f6368', K = '#1f3a4d', half = (W - 2 * M - 50) / 2, x2 = M + half + 50;
+    tx(cfg.company, M, 110, 32, { w: 700, mx: 700 }); tx([cfg.city, pl(it[0].d)].filter(Boolean).join(', '), W - M, 110, 23, { al: 'right' }); tx('Zamówienie narzędzi', M, 215, 40, { w: 700 }); tx('Nr ' + nr + (n > 1 ? `, strona ${p + 1} z ${n}` : ''), M, 258, 20, { c: S2 });
+    g.fillStyle = K; g.fillRect(M, 305, half, 3); g.fillRect(x2, 305, half, 3); tx('Dostawca', M, 330, 19, { c: S2 }); wrap(it[0].dost || '', M, 362, half, 24); tx('Miejsce dostawy', x2, 330, 19, { c: S2 }); wrap(cfg.place || '', x2, 362, half);
+    let y = 455; g.fillStyle = K; g.fillRect(M, y, W - 2 * M, 48); const X = [M + 28, M + 80, M + 510, W - M - 60]; ['Lp.', 'Symbol', 'Opis', 'Ilość'].forEach((t, i) => tx(t, X[i], y + 25, 21, { w: 700, c: '#fff', al: i % 3 ? 'left' : 'center' })); y += 48;
+    it.slice(p * per, p * per + per).forEach((z, i) => { const u = ex.get(z.k) || [], t = u[0], code = u.map(x => x.code).find(x => eanOk(x)); tx(p * per + i + 1, X[0], y + 32, 22, { al: 'center' }); tx(z.sym, X[1], y + (code ? 21 : 32), 23, { w: 700, mx: 410 }); if (code) tx('EAN ' + code, X[1], y + 47, 18, { c: S2 }); if (t) { tx(t.type, X[2], y + 21, 22, { mx: 420 }); if (dims(t) !== t.type) tx(dims(t), X[2], y + 47, 18, { c: S2, mx: 420 }); } tx(z.n + ' szt.', X[3], y + 32, 23, { w: 700, al: 'center' }); y += 64; g.fillStyle = '#cfd4d8'; g.fillRect(M, y - 1, W - 2 * M, 1); });
+    if (p === n - 1) { tx('Razem', X[3] - 90, y + 30, 23, { w: 700, al: 'right' }); tx(sum(it, z => z.n) + ' szt.', X[3], y + 30, 23, { w: 700, al: 'center' }); y += 82; if (it[0].u) { tx('Uwagi', M, y, 19, { c: S2 }); y = wrap(it[0].u, M, y + 30, W - 2 * M) + 14; } if (cfg.contact) { tx('Zamawiający', M, y, 19, { c: S2 }); wrap(cfg.contact, M, y + 30, W - 2 * M); } }
+    const b = await new Promise(r => c.toBlob(r, 'image/jpeg', .92)); pages.push({ w: W, h: H, data: new Uint8Array(await b.arrayBuffer()) });
+  }
+  await save(`Zamowienie_${nr.replace(/^ZAM\//, '').replace(/\//g, '-')}.pdf`, new Blob([pdfFromJpegs(pages)], { type: 'application/pdf' }));
 }
 async function save(filename, data) { try { await downloads.save({ filename, data }); toast('Plik zapisany.'); } catch (e) { if (e?.code !== 'declined') toast(e?.code === 'host_unavailable' ? 'Ta aplikacja nie zapisuje plików. Otwórz stronę w przeglądarce.' : 'Nie udało się zapisać pliku.'); } }
 
@@ -374,6 +412,16 @@ const A = {
   },
   udel(v, d, b) { if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = 'Na pewno usunąć? Dotknij jeszcze raz'; return; } step([['tools/' + v, null]], 'Usunięto wpis'); },
   async min(_, d) { const k = cur.k, o = cfg.mins.find(m => m.k === k)?.n || 0, n = Math.max(0, Math.min(999, o + +d.n)); if (n === o || busy) return; busy = true; const mins = cfg.mins.filter(m => m.k !== k); if (n) mins.push({ k, sym: $('#dt').textContent, n }); if (await saveCfg({ mins }) && $('#mn')) $('#mn').textContent = n; busy = false; },
+  async man(_, d) { const k = cur.k, o = cfg.lista.find(m => m.k === k)?.n || 0, n = Math.max(0, Math.min(999, o + +d.n)); if (n === o || busy) return; busy = true; const lista = cfg.lista.filter(m => m.k !== k); if (n) lista.push({ k, sym: $('#dt').textContent, n }); if (await saveCfg({ lista }) && $('#mz')) $('#mz').textContent = n; busy = false; },
+  zam: zamDlg, zpdf: zamPdf, dost: dostDlg, zq(v, d) { const x = cur.it[v]; x.n = Math.max(0, Math.min(999, x.n + +d.n)); zamL(); },
+  async zcof(v) { if (await commit([['settings/main', { ...cfg, ...orderCancel(cfg, v, today()) }]], 'Cofnięto zamówione')) groupDlg(v); },
+  async zgo(_, d) {
+    const it = cur.it.filter(x => x.n), name = val('z-d'), u = val('z-u'), t = today(); if (!it.length) return toast('Podaj ilość choć jednej pozycji.'); if (d.n && !name) return toast('Podaj dostawcę.');
+    const c = { ...cfg, dost: { ...cfg.dost } }; if (name) it.forEach(x => c.dost[x.k] = name); const N = d.n ? nextNr(cfg, t) : null; if (N) c.zamNr = N.zamNr;
+    if (!await commit([['settings/main', { ...c, ...orderAdd(c, it, t, N?.nr, u) }]], `Zamówione: ${it.length} poz.`)) return; dlg.close(); if (N) await zamPdf(N.nr);
+  },
+  dall() { const a = dostVis(), all = a.every(g => cur.on.has(g.k)); a.forEach(g => all ? cur.on.delete(g.k) : cur.on.add(g.k)); dostDraw(); },
+  async dsav() { const n = val('d-n'), a = [...cur.on]; if (!a.length) return toast('Zaznacz symbole.'); if (!n) return toast('Podaj dostawcę.'); const dost = { ...cfg.dost }; a.forEach(k => dost[k] = n); if (await commit([['settings/main', { ...cfg, dost }]], `${n}: ${a.length} symboli`) && cur?.w === 'dost') { cur.on.clear(); dostDraw(); } },
   more(v) { const t = groups(tools).find(g => g.k === v).u[0]; S.draft.push(draftFrom({ symbol: t.sym, barcode: t.code }, tools)); dlg.close(); A.tab('przyj'); },
   q(v, d) { const x = S.draft[v]; x.qty = Math.max(1, Math.min(200, x.qty + +d.n)); render(); }, drm(v) { S.draft.splice(v, 1); render(); },
   clr(v, d, b) { if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = 'Na pewno odrzucić? Dotknij jeszcze raz'; return; } S.draft = []; S.doc = ''; render(); },
@@ -383,7 +431,9 @@ const A = {
   async recv() {
     if (S.draft.some(x => !x.sym)) return toast('Uzupełnij brakujący symbol.'); const d = day(recD), ops = []; if (!d) return;
     for (const x of S.draft) for (let i = 0; i < x.qty; i++) { const n = { code: x.code, sym: x.sym, type: x.type, D: x.D, d: x.d, L: x.L, l: x.l, z: x.z, mat: x.mat, cond: 'nowy', loc: x.loc, note: x.note, price: x.price, Dact: null, iss: null, end: null, why: null, mach: null, rec: d, doc: S.doc, hist: [{ t: d, x: 'Przyjęcie dostawy' + (S.doc ? ' ' + S.doc : '') }] }; ops.push(['tools/' + nid(), cfg.machines.includes(x.to) ? issue(n, x.to, d) : n]); }
-    const b = $('[data-a=recv]'); b.disabled = true; b.textContent = 'Zapisuję…'; if (await commit(ops, `Przyjęto ${ops.length} szt.` + (S.draft.some(x => x.to) ? ' i wydano na maszynę' : ''))) { S.draft = []; S.doc = recD = ''; S.f = 'stock'; S.q = ''; clearF(); } render();
+    const ile = ops.length, name = (S.dost || '').trim(), dost = { ...cfg.dost }, gz = orderGot(cfg, S.draft, d); let nd = false; if (name) for (const x of S.draft) if (!dost[norm(x.sym)]) { dost[norm(x.sym)] = name; nd = true; }
+    if (nd || gz) ops.push(['settings/main', { ...cfg, dost, ...(gz || {}) }]);
+    const b = $('[data-a=recv]'); b.disabled = true; b.textContent = 'Zapisuję…'; if (await commit(ops, `Przyjęto ${ile} szt.` + (S.draft.some(x => x.to) ? ' i wydano na maszynę' : ''))) { S.draft = []; S.doc = S.dost = recD = ''; S.f = 'stock'; S.q = ''; clearF(); } render();
   },
   sync() { if (dlg.open) dlg.close(); nPow = 0; syncSheet(); },
   konfok() { Dysk.st.konf.length = 0; net(); },
@@ -395,7 +445,7 @@ const A = {
   async krest(v, d, b) { if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = 'Zastąpić obecne dane tą kopią? Dotknij jeszcze raz'; return; } if (Dysk.left()) return toast('Najpierw zapisz oczekujące zmiany.'); b.disabled = true; const r = await Dysk.call('przywroc', { id: v }); if (!r.ok) { b.disabled = false; return toast(Dysk.ERR(r)); } await Dysk.sync(); dlg.close(); toast('Przywrócono kopię.'); syncSoon(); },
   doff(v, d, b) { if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = Dysk.left() ? `Uwaga: ${Dysk.left()} zmian nie ma na Dysku i przepadnie. Dotknij jeszcze raz` : 'Na pewno odłączyć? Dotknij jeszcze raz'; return; } Dysk.off(); location.reload(); },
   csv() { save(`Stan_narzedzi_${today()}.csv`, csv(tools)); },
-  async copy() { try { await navigator.clipboard.writeText(lowStock(tools, cfg.mins).map(x => `${x.sym}\t${x.need} szt.`).join('\n')); toast('Skopiowano listę.'); } catch { toast('Kopiowanie zablokowane w tym widoku.'); } },
+  async copy() { try { await navigator.clipboard.writeText(orderRows(tools, cfg).filter(x => x.left).map(x => `${x.sym}\t${x.left} szt.${x.dost ? '\t' + x.dost : ''}`).join('\n')); toast('Skopiowano listę.'); } catch { toast('Kopiowanie zablokowane w tym widoku.'); } },
   async ssave() { const m = [...new Set(val('s-m').split('\n').map(x => x.trim()).filter(Boolean))], used = cfg.machines.filter(x => !m.includes(x) && tools.some(t => t.loc === x)); if (used.length) return toast(`Na ${used.join(', ')} są narzędzia. Najpierw je zwróć.`); if (!m.length || m.some(x => [...SHELVES, PREP, SHARP, GONE].includes(x))) return toast('Sprawdź listę maszyn.'); if (await saveCfg({ machines: m, company: val('s-c'), city: val('s-ci'), place: val('s-p'), contact: val('s-o') })) { dlg.close(); render(); toast('Zapisano ustawienia.'); } },
 };
 function dedit(i) {
@@ -405,11 +455,14 @@ function dedit(i) {
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; A[b.dataset.a](b.dataset.v, b.dataset, b); keep(); });
 document.addEventListener('input', e => {
   const t = e.target, v = t.value;
-  if (t.id === 'q') { S.q = v; V.stan(); } else if (t.dataset.f) { S[t.dataset.f] = v; V.stan(); } else if (t.id === 'iq') { cur.q = v.trim(); cur.read = null; cur.pid = ''; cur.v = ''; drawIssue(); } else if (t.id === 'doc') S.doc = v; else if (t.id === 'recd') recD = v; else if (t.id === 'svd') svD = v; else if (t.id === 'svn') S.sv.name = v; else if (t.id === 'svw') S.sv.who = v; else if (t.id === 'idate') cur.d = v; else return; keep();
+  if (t.id === 'q') { S.q = v; V.stan(); } else if (t.dataset.f) { S[t.dataset.f] = v; V.stan(); } else if (t.id === 'iq') { cur.q = v.trim(); cur.read = null; cur.pid = ''; cur.v = ''; drawIssue(); } else if (t.id === 'doc') S.doc = v; else if (t.id === 'rdost') S.dost = v; else if (t.id === 'd-q') dostDraw(); else if (t.id === 'recd') recD = v; else if (t.id === 'svd') svD = v; else if (t.id === 'svn') S.sv.name = v; else if (t.id === 'svw') S.sv.who = v; else if (t.id === 'idate') cur.d = v; else return; keep();
 });
 document.addEventListener('change', async e => {
   const t = e.target;
-  if (t.dataset.to != null) { S.draft[t.dataset.to].to = t.value; render(); }
+  if (t.dataset.dk) { t.checked ? cur.on.add(t.dataset.dk) : cur.on.delete(t.dataset.dk); $('[data-a=dsav]').textContent = `Przypisz (${cur.on.size})`; }
+  else if (t.id === 'd-b') dostDraw();
+  else if (t.id === 'g-dost') { const n = t.value.trim(), dost = { ...cfg.dost }; if (n) dost[cur.k] = n; else delete dost[cur.k]; if (await saveCfg({ dost })) toast(n ? 'Zapisano dostawcę.' : 'Usunięto dostawcę.'); }
+  else if (t.dataset.to != null) { S.draft[t.dataset.to].to = t.value; render(); }
   else if (t.id === 'ty') { S.ty = t.value; V.stan(); } else if (t.id === 'dD') { S.D = t.value; V.stan(); } else if (t.id === 'dd') { S.dd = t.value; V.stan(); } else if (t.id === 'per') { S.per = t.value; render(); $('#per').focus(); }
   else if (t.id === 'e-loc' && cur) cur.moved = true;
   else if (/^e-(sym|code|D|type)$/.test(t.id) && cur?.w === 'draft') { // podpowiedz dane z kartoteki lub symbolu
@@ -425,7 +478,7 @@ dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
 
 // ---------- start ----------
 document.addEventListener('visibilitychange', () => { if (!document.hidden && live && sy.s === 'err') { nPow = 0; syncSoon(); } });
-let q = 0; const later = () => { if (!q) q = requestAnimationFrame(() => { q = 0; $('#syms').innerHTML = [...new Set(tools.map(t => t.sym))].sort().map(s => `<option value="${h(s)}">`).join(''); const a = document.activeElement; if (dlg.open) { if (cur?.w === 'issue' && !['idate'].includes(a?.id)) drawIssue(); return; } if (['doc', 'svn', 'svw', 'recd', 'svd'].includes(a?.id) || S.tab === 'przyj' && $('#rd')?.innerHTML) return; render(); }); };
+let q = 0; const later = () => { if (!q) q = requestAnimationFrame(() => { q = 0; $('#syms').innerHTML = [...new Set(tools.map(t => t.sym))].sort().map(s => `<option value="${h(s)}">`).join(''); const a = document.activeElement; if (dlg.open) { if (cur?.w === 'issue' && !['idate'].includes(a?.id)) drawIssue(); return; } if (['doc', 'rdost', 'svn', 'svw', 'recd', 'svd'].includes(a?.id) || S.tab === 'przyj' && $('#rd')?.innerHTML) return; render(); }); };
 async function start() {
   render(); if (!Dysk.on) return; let done = false;
   sampleP = Dysk.use('sample').then(async x => { sample = x; imgLim = (await x.limits()).images; later(); });

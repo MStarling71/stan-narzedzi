@@ -149,6 +149,44 @@ function lowStock(list, mins) {
   return (mins || []).map(m => { const g = G.get(m.k), have = g ? g.u.filter(isShelf).length : 0; return { k: m.k, sym: g?.sym || m.sym, min: m.n, have, need: m.n - have }; }).filter(x => x.need > 0);
 }
 
+// ---------- zamówienia: w ustawieniach dost {symbol: dostawca}, lista [ręcznie dodane], zam [zamówione pozycje] ----------
+const openZ = (cfg, k) => (cfg.zam || []).filter(z => !z.c && (!k || z.k === k));
+const dostOf = (cfg, k) => (cfg.dost || {})[k] || '';
+// left = ile jeszcze zamówić, ord = ile już zamówiono i nie przyszło
+function orderRows(list, cfg) {
+  const G = new Map(groups(list).map(g => [g.k, g])), mins = new Map((cfg.mins || []).map(m => [m.k, m])), man = new Map((cfg.lista || []).map(x => [x.k, x])), op = new Map();
+  for (const z of openZ(cfg)) { if (!op.has(z.k)) op.set(z.k, []); op.get(z.k).push(z); }
+  return [...new Set([...mins.keys(), ...man.keys(), ...op.keys()])].map(k => {
+    const g = G.get(k), have = g ? g.u.filter(isShelf).length : 0, min = mins.get(k)?.n || 0, z = op.get(k) || [], ord = sum(z, x => x.n - x.got), m = man.get(k)?.n || 0;
+    return { k, sym: g?.sym || (mins.get(k) || man.get(k) || z[0]).sym, t: g?.u[0], have, min, ord, left: Math.max(0, min - have - ord) + m, man: m, z, dost: dostOf(cfg, k) };
+  }).filter(r => r.left || r.ord).sort((a, b) => a.sym < b.sym ? -1 : 1);
+}
+const trimZ = zam => { const c = zam.filter(z => z.c).slice(-200); return zam.filter(z => !z.c || c.includes(z)); };
+// items: [{k, sym, n}]; pozycja dodana ręcznie znika z listy, a jej ilość zostaje w zamówieniu na wypadek cofnięcia
+function orderAdd(cfg, items, d, nr = '', u = '') {
+  const man = new Map((cfg.lista || []).map(x => [x.k, x.n])), ks = new Set(items.map(x => x.k));
+  return { zam: trimZ([...(cfg.zam || []), ...items.map(x => ({ k: x.k, sym: x.sym, n: x.n, got: 0, d, nr, u, dost: dostOf(cfg, x.k), man: man.get(x.k) || 0, c: null }))]), lista: (cfg.lista || []).filter(x => !ks.has(x.k)) };
+}
+function orderCancel(cfg, k, d) {
+  const o = openZ(cfg, k), m = sum(o, z => z.man), l = (cfg.lista || []).find(x => x.k === k), rest = (cfg.lista || []).filter(x => x.k !== k);
+  return { zam: (cfg.zam || []).flatMap(z => !o.includes(z) ? [z] : z.got ? [{ ...z, n: z.got, c: d }] : []), lista: m || l ? [...rest, { k, sym: l?.sym || o[0].sym, n: m + (l?.n || 0) }] : rest };
+}
+// Dostawa zmniejsza otwarte zamówienia od najstarszego. items: [{sym, qty}]
+function orderGot(cfg, items, d) {
+  const zam = (cfg.zam || []).map(z => ({ ...z })); let ch = false;
+  for (const x of items) { let n = x.qty; for (const z of zam) if (n && !z.c && z.k === norm(x.sym)) { const g = Math.min(n, z.n - z.got); z.got += g; n -= g; ch = true; if (z.got >= z.n) z.c = d; } }
+  return ch ? { zam: trimZ(zam) } : null;
+}
+// Kliknięcia z arkusza: [{sym, ile, tak}]. Powtórzone kliknięcie niczego nie dubluje.
+function orderKlik(list, cfg, zm, d) {
+  let c = cfg; const rows = new Map(orderRows(list, cfg).map(r => [r.k, r])), add = [];
+  for (const x of zm) { const k = norm(x.sym), r = rows.get(k), n = Math.min(999, Math.max(1, Math.round(+x.ile) || 1)); if (!k) continue;
+    if (x.tak) { if ((!r || r.left) && !add.some(a => a.k === k)) add.push({ k, sym: r?.sym || x.sym, n }); } else if (r?.ord && !zm.some(y => y.tak && norm(y.sym) === k)) c = { ...c, ...orderCancel(c, k, d) }; }
+  if (add.length) c = { ...c, ...orderAdd(c, add, d) };
+  return c === cfg ? null : { zam: c.zam, lista: c.lista };
+}
+const nextNr = (cfg, d) => { const p = `ZAM/${d.slice(0, 4)}/${d.slice(5, 7)}/`, n = Math.max(0, cfg.zamNr?.p === p ? cfg.zamNr.n : 0) + 1; return { nr: p + pad(n), zamNr: { p, n } }; };
+
 function csv(list) {
   const q = v => { let s = String(v ?? ''); if (/^[=+@\t]/.test(s)) s = "'" + s; return /[";\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const H = ['kod kreskowy', 'opis z opakowania/frezu', 'typ', 'D', 'd(S)', 'L', 'l', 'z', 'materiał / powłoka', 'stan frezu', 'lokalizacja', 'uwagi', 'wartość', 'D po ostrzeniu', 'l po ostrzeniu', 'L po ostrzeniu', 'data wydania', 'data wycofania', 'rok zużycia', 'powód', 'maszyna'];
@@ -211,4 +249,4 @@ function pdfFromJpegs(pages) {
   put(`xref\n0 ${n}\n0000000000 65535 f \n` + off.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<</Size ${n}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`);
   const out = new Uint8Array(len); let o = 0; for (const b of parts) { out.set(b, o); o += b.length; } return out;
 }
-if (typeof module !== 'undefined') module.exports = { isGone, place, statusOf, serial, hash, SHELVES, PREP, SHARP, passF, noDim, span, moveDate, moveOps, real, actTxt, dayOk, today, norm, eanOk, decode, shelfFor, groups, lookup, search, draftFrom, usage, yearOf, lowStock, csv, HEAD, sheetTables, sheetPlan, sheetCell, colName, pdfFromJpegs, toNum };
+if (typeof module !== 'undefined') module.exports = { groups, openZ, dostOf, orderRows, orderAdd, orderCancel, orderGot, orderKlik, nextNr, isGone, place, statusOf, serial, hash, SHELVES, PREP, SHARP, passF, noDim, span, moveDate, moveOps, real, actTxt, dayOk, today, norm, eanOk, decode, shelfFor, lookup, search, draftFrom, usage, yearOf, lowStock, csv, HEAD, sheetTables, sheetPlan, sheetCell, colName, pdfFromJpegs, toNum };

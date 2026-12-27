@@ -1,8 +1,8 @@
 // Zakładki arkusza „Stan narzędzi - zestawienie”: treść i wygląd liczy aplikacja, skrypt Google tylko je rysuje.
 // Czyste funkcje: w = wartości, s = nazwa stylu każdej komórki, style = opis stylów, scal/linie/wykresy = zakresy.
-const Z = typeof module !== 'undefined' ? require('./logic.js') : { norm, yearOf, lowStock, sheetTables, isGone, place, statusOf, serial, hash, SHELVES, PREP, SHARP };
+const Z = typeof module !== 'undefined' ? require('./logic.js') : { norm, yearOf, orderRows, dostOf, sheetTables, isGone, place, statusOf, serial, hash, SHELVES, PREP, SHARP };
 const zestawienie = (() => {
-  const { norm, yearOf, lowStock, sheetTables, isGone, place, serial, SHELVES, PREP, SHARP } = Z;
+  const { norm, yearOf, orderRows, dostOf, sheetTables, isGone, place, serial, SHELVES, PREP, SHARP } = Z;
   const MC = ['Styczeń', 'Luty', 'Marzec', 'Kwiecień', 'Maj', 'Czerwiec', 'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień'];
   const KOL = { glowny: '#1f3a4d', magazyn: '#2f6b5e', zamow: '#b3541e', ostrz: '#7a6412', zuzycie: '#a3262c', oper: '#55606b' };
   const MASZ = { AXYZ: '#2f5fa8', Seron: '#2f7d22', Kimla: '#5f6368', Mecal: '#a8620a', Makita: '#1d7570', Felder: '#83409b' }, INNE = ['#3f51a3', '#8a4b2d', '#2d6e8a', '#6b6b1f', '#8a2d5f'];
@@ -20,6 +20,7 @@ const zestawienie = (() => {
       kl: { b: j, c: '#5f6368', r: 9, h: 'center' }, kn: { b: j, c: k, g: 1, r: 20, h: 'center', f: N }, kz: { b: j, c: k, g: 1, r: 16, h: 'center', f: ZL },
       t: {}, b: { g: 1 }, l: { h: 'right', f: N }, lg: { h: 'right', f: N, g: 1 }, w: { h: 'right', f: W }, z: { h: 'right', f: ZP }, d: { h: 'left', f: D }, x: { h: 'center' },
       rt: { b: k, c: '#ffffff', g: 1 }, rl: { b: k, c: '#ffffff', g: 1, h: 'right', f: N }, rz: { b: k, c: '#ffffff', g: 1, h: 'right', f: ZP },
+      zk: { h: 'center', f: '0', b: '#fff8db' }, zi: { h: 'right', f: N, b: '#fff8db', g: 1 }, ok: { b: '#e4f3e8', g: 1 }, okl: { b: '#e4f3e8', g: 1, h: 'right', f: N }, okz: { b: '#e4f3e8', h: 'center', f: '0' }, okd: { b: '#e4f3e8', f: D }, okt: { b: '#e4f3e8' },
       al: { b: '#fde8e4', c: '#b3261e', g: 1, h: 'right', f: N },
     };
     const o = { nazwa, kolor: k, szer, w: [], s: [], style: T, scal: [], linie: [], wys: [], wykresy: [], mroz: 0 };
@@ -38,7 +39,7 @@ const zestawienie = (() => {
       // kol: [nagłówek, styl, ile kolumn scalić]; wiersze: tablice wartości, opcjonalnie r.st = nadpisane style; razem: wiersz sumy
       tabela(kol, rows, { razem, mroz, filtr } = {}) {
         const wide = kol.some(k => k[2] > 1), ro = (v, f) => { const a = [], st = []; kol.forEach((k, i) => { for (let j = 0; j < (k[2] || 1); j++) { a.push(j ? '' : v[i]); st.push(f(k, i)); } }); const r = wiersz(a, st); if (wide) { let c = 1; kol.forEach(k => { if (k[2] > 1) o.scal.push([r, c, 1, k[2]]); c += k[2] || 1; }); } return r; };
-        const num = k => /^(l|lg|w|z|al)$/.test(k[1]), h = ro(kol.map(k => k[1] === 'z' ? k[0] + '  ' : k[0]), k => k[1] === 'x' ? 'nc' : num(k) ? 'np' : 'nl'), sz = kol.reduce((a, k) => a + (k[2] || 1), 0); o.wys.push([h, 30]);
+        const num = k => /^(l|lg|w|z|al|zi)$/.test(k[1]), h = ro(kol.map(k => k[1] === 'z' ? k[0] + '  ' : k[0]), k => /^(x|zk)$/.test(k[1]) ? 'nc' : num(k) ? 'np' : 'nl'), sz = kol.reduce((a, k) => a + (k[2] || 1), 0); o.wys.push([h, 30]);
         rows.forEach(r => ro(r, (k, i) => r.st?.[i] || k[1])); if (rows.length) o.linie.push([h + 1, 1, rows.length, sz]);
         if (razem) ro(razem, k => k[1] === 'z' ? 'rz' : num(k) ? 'rl' : 'rt');
         if (mroz) o.mroz = h; if (filtr && rows.length) o.filtr = [h, 1, rows.length + 1, sz]; return h;
@@ -52,13 +53,13 @@ const zestawienie = (() => {
   const mat = m => (m || '').replace(/ \(.*/, ''), policz = (a, f) => { const m = new Map(); a.forEach(t => { const k = f(t); if (!m.has(k)) m.set(k, []); m.get(k).push(t); }); return m; };
   const NARZ = [['Symbol', 'b'], ['Rodzaj', 't'], ['D', 'w'], ['Trzpień', 'w'], ['l', 'w'], ['L', 'w'], ['z', 'x'], ['Materiał', 't']], narz = (t, sym) => { const x = wym(t); return [sym(t), t.type, x.D, t.d, x.l, x.L, t.z, mat(t.mat)]; };
 
-  return function (tools, svcs, cfg, rok) {
+  return function (tools, svcs, cfg, rok, klik) {
     const canon = new Map(); [...tools].sort((a, b) => poNazwie(a.id, b.id)).forEach(t => { if (!canon.has(norm(t.sym))) canon.set(norm(t.sym), t.sym); });
     const sym = t => canon.get(norm(t.sym)), G = { stock: [], mach: [], sharp: [], gone: [] }; tools.forEach(t => G[place(t, cfg)].push(t));
     // dziennik: [data, operacja, symbol, rodzaj, maszyna, opis, wartość, id]
     const ops = [...sheetTables(tools, cfg).Operacje.values()].map((r, i) => ({ r, i })).sort((a, b) => b.r[0] - a.r[0] || b.i - a.i).map(x => x.r), rokOp = r => String(new Date((r[0] - 25569) * 864e5).getUTCFullYear());
     const ostrz = tools.flatMap(t => (t.sharps || []).map(x => ({ t: x.t || '', c: x.c || 0, tool: t }))), naM = m => G.mach.filter(t => t.loc === m), zuzR = y => G.gone.filter(t => yearOf(t) === y);
-    const zuz = zuzR(rok), low = lowStock(tools, cfg.mins), out = [];
+    const zuz = zuzR(rok), zamR = orderRows(tools, cfg), low = zamR.filter(r => r.left), out = [];
     const dziennik = (A, lista, ile) => A.tabela([['Data', 'd'], ['Operacja', 'b'], ['Symbol', 't', ile[0]], ['Maszyna', 't'], ['Opis', 't', ile[1]]], lista.map(r => [r[0], r[1], r[2], r[4], r[5]]));
     const miesiace = (a, y) => { const m = MC.map((n, i) => { const u = a.filter(t => t.end?.slice(0, 7) === `${y}-${String(i + 1).padStart(2, '0')}`); return [n, u.length, val(u)]; }), b = a.filter(t => !t.end); return { m, b: b.length ? ['Bez daty dziennej', b.length, val(b)] : null }; };
 
@@ -85,25 +86,32 @@ const zestawienie = (() => {
       out.push(A.o);
     }
     { // ---------- Magazyn ----------
-      const A = karta('Magazyn', KOL.magazyn, [78, 210, 220, 58, 66, 58, 58, 50, 120, 62, 72, 82, 62, 104, 110, 260]);
+      const A = karta('Magazyn', KOL.magazyn, [78, 210, 220, 58, 66, 58, 58, 50, 120, 62, 72, 82, 62, 104, 110, 150, 260]);
       A.tytul('Magazyn', `${szt(G.stock.length)} · ${new Set(G.stock.map(t => norm(t.sym))).size} symboli · wartość ${zl(val(G.stock))}${bezCeny(G.stock)}`);
       const g = [...policz(G.stock, t => { const x = wym(t); return [norm(t.sym), t.loc, x.D, x.l, x.L].join('|'); }).values()], nr = l => { const i = SHELVES.indexOf(l); return i < 0 ? 99 : i; };
       g.sort((a, b) => nr(a[0].loc) - nr(b[0].loc) || poNazwie(a[0].loc, b[0].loc) || poTypie(a[0], b[0]));
-      A.tabela([['Półka', 'b'], ...NARZ, ['Nowe', 'l'], ['Używane', 'l'], ['Inny stan', 'l'], ['Razem', 'lg'], ['Cena śr.', 'z'], ['Wartość', 'z'], ['Uwagi', 't']], g.map(a => {
+      A.tabela([['Półka', 'b'], ...NARZ, ['Nowe', 'l'], ['Używane', 'l'], ['Inny stan', 'l'], ['Razem', 'lg'], ['Cena śr.', 'z'], ['Wartość', 'z'], ['Dostawca', 't'], ['Uwagi', 't']], g.map(a => {
         const t = a[0], c = x => a.filter(u => u.cond === x).length || '', nw = c('nowy'), uz = c('używany'), cen = a.filter(u => u.price != null), po = t.Dact != null || t.lact != null || t.Lact != null, uw = [...new Set(a.map(u => u.note).filter(Boolean))];
-        const r = [t.loc, ...narz(t, sym), nw, uz, a.length - (nw || 0) - (uz || 0) || '', a.length, cen.length ? Math.round(val(cen) / cen.length * 100) / 100 : '', cen.length ? val(cen) : '', [po && 'po ostrzeniu', ...uw].filter(Boolean).join('; ')];
+        const r = [t.loc, ...narz(t, sym), nw, uz, a.length - (nw || 0) - (uz || 0) || '', a.length, cen.length ? Math.round(val(cen) / cen.length * 100) / 100 : '', cen.length ? val(cen) : '', dostOf(cfg, norm(t.sym)), [po && 'po ostrzeniu', ...uw].filter(Boolean).join('; ')];
         r.st = [A.tint('p' + nr(t.loc), PC[t.loc] || '#f1f3f4', { g: 1 })]; return r;
       }), { mroz: 1, filtr: 1 }); out.push(A.o);
     }
     { // ---------- Do zamówienia ----------
-      const A = karta('Do zamówienia', KOL.zamow, [230, 230, 110, 110, 120, 120]), ma = new Set(G.stock.map(t => norm(t.sym)));
-      A.tytul('Do zamówienia', cfg.mins.length ? `Pozycje poniżej minimum: ${low.length}` : 'Minima magazynowe nie są jeszcze ustawione w aplikacji'); A.pusty(); A.sekcja('Poniżej minimum');
-      const ost = k => tools.find(t => norm(t.sym) === k);
-      if (low.length) A.tabela([['Symbol', 'b'], ['Rodzaj', 't'], ['W magazynie', 'l'], ['Minimum', 'l'], ['Do zamówienia', 'al'], ['Ostatnia cena', 'z']], low.map(x => [x.sym, ost(x.k)?.type, x.have, x.min, x.need, cena(tools, x.k)]));
-      else A.info(cfg.mins.length ? 'Wszystkie pozycje z ustawionym minimum są na stanie.' : 'Minimum ustawisz w aplikacji: Stan, dotknij narzędzia, Minimalna ilość.');
+      // kolumna „Zamówione” to pola wyboru; ukryta ostatnia kolumna pamięta stan narysowany, po różnicy widać kliknięcie
+      const A = karta('Do zamówienia', KOL.zamow, [220, 215, 150, 100, 90, 90, 110, 100, 110, 140, 40]), ma = new Set([...G.stock.map(t => norm(t.sym)), ...zamR.map(r => r.k)]), rz = [];
+      const wz = zamR.filter(r => r.ord), H = (a, b) => [['Symbol', 'b'], ['Rodzaj', 't'], ['Dostawca', 't'], [a, 'l'], [b, 'l'], ['Ilość', 'zi'], ['Cena', 'z'], ['Zamówione', klik ? 'zk' : 't'], ['Data', 'd'], ['Nr zamówienia', 't'], ['', 't']];
+      const tab = (kol, w) => { const h = A.tabela(kol, w); if (klik) rz.push([h + 1, w.length]); }, pole = x => klik ? x : x ? 'tak' : 'nie', stan = x => klik ? x : '';
+      A.tytul('Do zamówienia', `Do zamówienia: ${low.length} symboli · zamówione, czekają na dostawę: ${wz.length}`);
+      A.info(klik ? 'Zaznacz „Zamówione”, a aplikacja zapisze pozycję jako zamówioną. Przed zaznaczeniem możesz zmienić ilość w żółtym polu. Odznaczenie cofa.' : 'Zaznaczanie zamówionych pozycji zadziała po aktualizacji skryptu Google.');
+      A.pusty(); A.sekcja('Do zamówienia'); const po = (a, b) => (a.dost ? 0 : 1) - (b.dost ? 0 : 1) || poNazwie(a.dost, b.dost) || poNazwie(a.sym, b.sym);
+      if (low.length) tab(H('W magazynie', 'Minimum'), [...low].sort(po).map(r => [r.sym, r.t?.type, r.dost, r.have, r.min || '', r.left, cena(tools, r.k), pole(false), '', '', stan('0')]));
+      else A.info(cfg.mins.length ? 'Wszystkie pozycje z ustawionym minimum są na stanie albo zamówione.' : 'Ustaw minimum w karcie narzędzia w aplikacji albo dodaj tam pozycję ręcznie.');
+      A.pusty(); A.sekcja('Zamówione, czekają na dostawę');
+      if (wz.length) tab(H('W magazynie', 'Minimum'), [...wz].sort(po).map(r => { const z = r.z.at(-1), w = [r.sym, r.t?.type, z.dost || r.dost, r.have, r.min || '', r.ord, cena(tools, r.k), pole(true), serial(z.d), [...new Set(r.z.map(x => x.nr).filter(Boolean))].join(', '), stan('1')]; w.st = ['ok', 'okt', 'okt', 'okl', 'okl', 'okl', null, klik ? 'okz' : 'okt', 'okd', 'okt']; return w; })); else A.info('Nic nie czeka na dostawę.');
       A.pusty(); A.sekcja('Brak w magazynie, a w użyciu');
-      const br = [...policz([...G.mach, ...G.sharp, ...zuz], t => norm(t.sym))].filter(([k]) => !ma.has(k)).map(([k, a]) => [sym(a[0]), a[0].type, a.filter(t => !isGone(t)).length, a.filter(isGone).length, 0, cena(tools, k)]).sort((a, b) => b[3] - a[3] || b[2] - a[2] || poNazwie(a[0], b[0]));
-      if (br.length) { A.info(`Symbole bez zapasu na półkach, które są teraz na maszynach albo zużyły się w ${rok}. Lista pomocnicza, nie uwzględnia zamienników.`); A.tabela([['Symbol', 'b'], ['Rodzaj', 't'], ['Na maszynach', 'l'], [`Zużyte w ${rok}`, 'l'], ['W magazynie', 'al'], ['Ostatnia cena', 'z']], br); } else A.info('Brak takich pozycji.');
+      const br = [...policz([...G.mach, ...G.sharp, ...zuz], t => norm(t.sym))].filter(([k]) => !ma.has(k)).map(([k, a]) => [sym(a[0]), a[0].type, dostOf(cfg, k), a.filter(t => !isGone(t)).length, a.filter(isGone).length, 1, cena(tools, k), pole(false), '', '', stan('0')]).sort((a, b) => b[4] - a[4] || b[3] - a[3] || poNazwie(a[0], b[0]));
+      if (br.length) { A.info(`Symbole bez zapasu na półkach, które są teraz na maszynach albo zużyły się w ${rok}. Lista pomocnicza, nie uwzględnia zamienników.`); tab(H('Na maszynach', `Zużyte ${rok}`), br); } else A.info('Brak takich pozycji.');
+      if (klik) A.o.klik = { rzedy: rz, sym: 1, ile: 6, znak: 8, stan: 11 }; A.o.ukryj = [11];
       out.push(A.o);
     }
     cfg.machines.forEach((m, i) => { // ---------- maszyny ----------

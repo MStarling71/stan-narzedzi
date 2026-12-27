@@ -55,13 +55,14 @@ const Dysk = (() => {
     },
   };
   // zestawienie: mk() liczy zakładki z bieżących danych, skrypt rysuje tylko te, które się zmieniły
-  async function zestaw(mk) {
-    let r = { ok: false, err: 'stare' };
+  async function zestaw(mk, onKlik) {
+    let r = { ok: false, err: 'stare' }; const dys = async () => { const x = await sync(); if (left() || x && !x.ok) throw { msg: st.err || 'Zmiany czekają na zapis na Dysku.' }; };
     for (let i = 0; i < 4 && r.err === 'stare'; i++) {
-      if (i || left()) { const x = await sync(); if (left() || x && !x.ok) throw { msg: st.err || 'Zmiany czekają na zapis na Dysku.' }; }
+      if (i || left()) await dys(); let klik = '[]';
+      if (con.wer >= 3) { const k = await call('klik'); if (!k.ok) { r = k; break; } klik = JSON.stringify(k.zmiany); if (k.zmiany.length) { await onKlik(k.zmiany); if (left()) await dys(); } }
       const rev = B.rev, tab = mk().map((t, nr) => ({ t, nr, skrot: hash(t) }));
       r = await call('zestaw', { rev, lista: tab.map(x => ({ nazwa: x.t.nazwa, skrot: x.skrot })) });
-      if (r.ok) { con.zest = r.zest; saveCon(); const brak = r.brak; for (const x of tab) if (r.ok && brak.includes(x.t.nazwa)) r = await call('zestaw', { rev, ...x }, { ms: 120000 }); }
+      if (r.ok) { con.zest = r.zest; saveCon(); const brak = r.brak; for (const x of tab) if (r.ok && brak.includes(x.t.nazwa)) r = await call('zestaw', { rev, klik, ...x }, { ms: 120000 }); }
     }
     if (!r.ok) throw { msg: ERR(r) };
   }

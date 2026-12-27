@@ -6,7 +6,7 @@
  * Aktualizacja: podmień cały kod, zapisz, potem Wdróż > Zarządzaj wdrożeniami > ołówek > Nowa wersja > Wdróż.
  * Bez klucza (tworzy go funkcja start) nikt nie odczyta ani nie zapisze danych.
  */
-const WERSJA = 2, ILE_KOPII = 90;
+const WERSJA = 3, ILE_KOPII = 90;
 const PLIK = 'stan-narzedzi-baza.json', PRZENIESIENIE = 'stan-narzedzi-przeniesienie.json';
 const MODELE = ['gemini-3.5-flash', 'gemini-3.1-flash-lite'];
 const ZAKLADKI = { 'Narzędzia': 24, 'Operacje': 9, 'Listy': 5 };
@@ -64,7 +64,7 @@ function doPost(e) {
     if (!klucz || q.k !== klucz) w = { ok: false, err: 'klucz' };
     else if (q.op === 'etykiety') w = etykiety_(q);
     else {
-      const f = { info: info_, sync: sync_, lista: lista_, przywroc: przywroc_, odczyt: odczyt_, zapis: zapis_, gemini: gemini_, zestaw: zestaw_ }[q.op];
+      const f = { info: info_, sync: sync_, lista: lista_, przywroc: przywroc_, odczyt: odczyt_, zapis: zapis_, gemini: gemini_, zestaw: zestaw_, klik: klik_ }[q.op];
       if (!f) w = { ok: false, err: 'wersja' };
       else { const lock = LockService.getScriptLock(); lock.waitLock(25000); try { w = f(q); } finally { lock.releaseLock(); } }
     }
@@ -184,20 +184,38 @@ function zestaw_(q) {
     return { ok: true, zest: a.getUrl(), brak: q.lista.filter(t => znane[t.nazwa] !== t.skrot || !a.getSheetByName(t.nazwa)).map(t => t.nazwa) };
   }
   const t = q.t; let s = a.getSheetByName(t.nazwa);
+  if (t.klik) {
+    if (JSON.stringify(zestKlik_(a)) !== q.klik) return { ok: false, err: 'stare' };  // ktoś kliknął w trakcie, najpierw odczytaj
+    p.deleteProperty('ZEST_KLIK');
+  }
   if (s && !(t.nazwa in znane)) { s.setName(t.nazwa + ' (własna ' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd-HHmmss') + ')'); s = null; }
   if (!s) s = a.insertSheet(t.nazwa, Math.min(q.nr, a.getSheets().length));
   znane[t.nazwa] = ''; pisz();
   zestRysuj_(s, t); SpreadsheetApp.flush();
+  if (t.klik) p.setProperty('ZEST_KLIK', JSON.stringify({ tab: t.nazwa, k: t.klik }));
   znane[t.nazwa] = q.skrot; pisz();
   return { ok: true };
 }
+/** Pola wyboru zmienione od ostatniego rysowania: [{sym, ile, tak}]. */
+function zestKlik_(a) {
+  const x = JSON.parse(P().getProperty('ZEST_KLIK') || 'null'), s = x && a.getSheetByName(x.tab), o = []; if (!s) return o;
+  x.k.rzedy.forEach(r => {
+    if (r[0] + r[1] - 1 > s.getMaxRows()) return;
+    s.getRange(r[0], 1, r[1], x.k.stan).getValues().forEach(w => {
+      const tak = String(w[x.k.znak - 1]).toLowerCase() === 'true', bylo = String(w[x.k.stan - 1]);
+      if (w[x.k.sym - 1] !== '' && (bylo === '0' || bylo === '1') && tak !== (bylo === '1')) o.push({ sym: String(w[x.k.sym - 1]), ile: +w[x.k.ile - 1] || 1, tak: tak });
+    });
+  });
+  return o;
+}
+function klik_() { return { ok: true, zmiany: P().getProperty('ZEST_KLIK') ? zestKlik_(zestArkusz_()) : [] }; }
 function zestRysuj_(s, t) {
   const h = t.w.length, n = t.szer.length, m = f => t.s.map(r => r.map(k => f(t.style[k] || {})));
   s.getCharts().forEach(c => s.removeChart(c));
   if (s.getFilter()) s.getFilter().remove();
   s.setFrozenRows(0);
   s.getRange(1, 1, s.getMaxRows(), s.getMaxColumns()).breakApart();
-  s.clear();
+  s.clear(); s.getRange(1, 1, s.getMaxRows(), s.getMaxColumns()).clearDataValidations(); s.showColumns(1, s.getMaxColumns());
   if (h > s.getMaxRows()) s.insertRowsAfter(s.getMaxRows(), h - s.getMaxRows() + 50);
   if (n > s.getMaxColumns()) s.insertColumnsAfter(s.getMaxColumns(), n - s.getMaxColumns());
   s.setRowHeights(1, s.getMaxRows(), 23);
@@ -205,12 +223,14 @@ function zestRysuj_(s, t) {
     .setValues(t.w.map(r => r.map(v => typeof v === 'string' && /^[=+@-]/.test(v) ? "'" + v : v)))
     .setBackgrounds(m(x => x.b || '#ffffff')).setFontColors(m(x => x.c || '#202124')).setFontWeights(m(x => x.g ? 'bold' : 'normal'))
     .setFontSizes(m(x => x.r || 10)).setHorizontalAlignments(m(x => x.h || 'left')).setVerticalAlignment('middle').setFontFamily('Roboto');
+  if (t.klik) t.klik.rzedy.forEach(q => s.getRange(q[0], t.klik.znak, q[1], 1).insertCheckboxes());
   if (t.czas) s.getRange(t.czas[0], t.czas[1]).setValue('Stan na ' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd.MM.yyyy, HH:mm'));
   (t.scal || []).forEach(q => s.getRange(q[0], q[1], q[2], q[3]).merge());
   (t.linie || []).forEach(q => s.getRange(q[0], q[1], q[2], q[3]).setBorder(null, null, true, null, null, true, '#e0e3e7', SpreadsheetApp.BorderStyle.SOLID));
   (t.ramki || []).forEach(q => s.getRange(q[0], q[1], q[2], q[3]).setBorder(null, true, null, true, null, null, '#ffffff', SpreadsheetApp.BorderStyle.SOLID_THICK));
   t.szer.forEach((w, i) => s.setColumnWidth(i + 1, w));
   (t.wys || []).forEach(q => s.setRowHeight(q[0], q[1]));
+  (t.ukryj || []).forEach(k => s.hideColumns(k));
   s.setTabColor(t.kolor); s.setHiddenGridlines(true); s.setFrozenRows(t.mroz || 0);
   if (t.filtr) s.getRange(t.filtr[0], t.filtr[1], t.filtr[2], t.filtr[3]).createFilter();
   (t.wykresy || []).forEach(q => { try {

@@ -28,6 +28,12 @@ Działa w przeglądarce telefonu i komputera, także bez internetu.
 - Arkusz z danymi (zakładki Narzędzia, Operacje, Listy) dostaje tylko zmienione wiersze.
 - „Stan narzędzi - zestawienie” skrypt tworzy sam przy pierwszej synchronizacji. Po każdej zmianie aplikacja przelicza zakładki, a skrypt rysuje od nowa tylko te, które się zmieniły. Wygląd poprawia się w `zest.js`, bez aktualizacji skryptu.
 
+## Zamówienia
+
+- Ustawienia bazy trzymają: `dost` (dostawca dla symbolu), `lista` (dodane ręcznie), `zam` (zamówione pozycje), `zamNr` (numeracja ZAM/rok/miesiąc/nr).
+- Przyjęcie dostawy samo zmniejsza zamówione ilości, od najstarszego zamówienia.
+- Pola wyboru w zakładce „Do zamówienia” odczytuje otwarta aplikacja (operacja `klik`, co 90 s i przy każdej synchronizacji).
+
 ## Instalacja
 
 1. **Settings > Pages**: Branch `main`, folder `/ (root)`, zapisz.
