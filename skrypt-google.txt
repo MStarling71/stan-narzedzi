@@ -6,7 +6,7 @@
  * Aktualizacja: podmień cały kod, zapisz, potem Wdróż > Zarządzaj wdrożeniami > ołówek > Nowa wersja > Wdróż.
  * Bez klucza (tworzy go funkcja start) nikt nie odczyta ani nie zapisze danych.
  */
-const WERSJA = 1, ILE_KOPII = 90;
+const WERSJA = 2, ILE_KOPII = 90;
 const PLIK = 'stan-narzedzi-baza.json', PRZENIESIENIE = 'stan-narzedzi-przeniesienie.json';
 const MODELE = ['gemini-3.5-flash', 'gemini-3.1-flash-lite'];
 const ZAKLADKI = { 'Narzędzia': 24, 'Operacje': 9, 'Listy': 5 };
@@ -64,7 +64,7 @@ function doPost(e) {
     if (!klucz || q.k !== klucz) w = { ok: false, err: 'klucz' };
     else if (q.op === 'etykiety') w = etykiety_(q);
     else {
-      const f = { info: info_, sync: sync_, lista: lista_, przywroc: przywroc_, odczyt: odczyt_, zapis: zapis_, gemini: gemini_ }[q.op];
+      const f = { info: info_, sync: sync_, lista: lista_, przywroc: przywroc_, odczyt: odczyt_, zapis: zapis_, gemini: gemini_, zestaw: zestaw_ }[q.op];
       if (!f) w = { ok: false, err: 'wersja' };
       else { const lock = LockService.getScriptLock(); lock.waitLock(25000); try { w = f(q); } finally { lock.releaseLock(); } }
     }
@@ -118,7 +118,7 @@ function sync_(q) {
 }
 function info_() {
   const p = P(), f = folder_();
-  return { ok: true, wer: WERSJA, folder: f.getUrl(), folderNazwa: f.getName(), gemini: !!p.getProperty('GEMINI'), kopiaErr: p.getProperty('KOPIA_ERR') || '' };
+  return { ok: true, wer: WERSJA, folder: f.getUrl(), folderNazwa: f.getName(), gemini: !!p.getProperty('GEMINI'), zest: p.getProperty('ZEST') ? 'https://docs.google.com/spreadsheets/d/' + p.getProperty('ZEST') + '/edit' : '', kopiaErr: p.getProperty('KOPIA_ERR') || '' };
 }
 function kopie_(f) {
   const o = [], i = f.getFiles();
@@ -158,6 +158,66 @@ function zapis_(q) {
   if (!(r >= 2) || !Array.isArray(x) || !x.length || x.some(y => !Array.isArray(y) || y.length !== w)) throw new Error('Niepoprawny zapis do arkusza');
   const brak = r + x.length - 1 - s.getMaxRows(); if (brak > 0) s.insertRowsAfter(s.getMaxRows(), brak + 500);
   s.getRange(r, 1, x.length, w).setValues(x); return { ok: true };
+}
+
+/* ---------- arkusz „zestawienie”: treść i wygląd przysyła aplikacja, tu jest tylko rysowanie ----------
+ * w = wartości, s = nazwa stylu każdej komórki, style = opis stylów. Wygląd zmienia się w aplikacji, bez zmiany tego skryptu. */
+function zestArkusz_() {
+  const p = P(), id = p.getProperty('ZEST');
+  if (id) { let kosz = false; try { kosz = DriveApp.getFileById(id).isTrashed(); } catch (x) { kosz = true; } if (!kosz) return SpreadsheetApp.openById(id); }
+  const a = SpreadsheetApp.create('Stan narzędzi - zestawienie');
+  p.setProperty('ZEST', a.getId()); p.setProperty('ZEST_TAB', '{}');
+  a.setSpreadsheetLocale('pl_PL'); a.setSpreadsheetTimeZone(Session.getScriptTimeZone());
+  const s = a.getSheets()[0]; s.setName('Informacja'); s.setColumnWidth(1, 900);
+  s.getRange(1, 1, 3, 1).setValues([['Ten arkusz uzupełnia aplikacja Stan narzędzi po każdej zmianie.'], ['Pozostałe zakładki są nadpisywane w całości. Własne notatki rób w osobnych zakładkach.'], ['Zmiany wpisane tutaj nie wracają do aplikacji.']]);
+  DriveApp.getFileById(a.getId()).moveTo(folder_());
+  return a;
+}
+/** q.lista: [{nazwa, skrot}] zwraca zakładki do narysowania; q.t: rysuje jedną zakładkę. */
+function zestaw_(q) {
+  if (czytaj_().rev !== q.rev) return { ok: false, err: 'stare' };
+  const p = P(), a = zestArkusz_(), znane = JSON.parse(p.getProperty('ZEST_TAB') || '{}'), pisz = () => p.setProperty('ZEST_TAB', JSON.stringify(znane));
+  if (q.lista) {
+    const sa = {}; q.lista.forEach(t => { sa[t.nazwa] = 1; });
+    Object.keys(znane).forEach(n => { if (sa[n]) return; const s = a.getSheetByName(n); if (s && a.getSheets().length > 1) a.deleteSheet(s); delete znane[n]; });
+    pisz();
+    return { ok: true, zest: a.getUrl(), brak: q.lista.filter(t => znane[t.nazwa] !== t.skrot || !a.getSheetByName(t.nazwa)).map(t => t.nazwa) };
+  }
+  const t = q.t; let s = a.getSheetByName(t.nazwa);
+  if (s && !(t.nazwa in znane)) { s.setName(t.nazwa + ' (własna ' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd-HHmmss') + ')'); s = null; }
+  if (!s) s = a.insertSheet(t.nazwa, Math.min(q.nr, a.getSheets().length));
+  znane[t.nazwa] = ''; pisz();
+  zestRysuj_(s, t); SpreadsheetApp.flush();
+  znane[t.nazwa] = q.skrot; pisz();
+  return { ok: true };
+}
+function zestRysuj_(s, t) {
+  const h = t.w.length, n = t.szer.length, m = f => t.s.map(r => r.map(k => f(t.style[k] || {})));
+  s.getCharts().forEach(c => s.removeChart(c));
+  if (s.getFilter()) s.getFilter().remove();
+  s.setFrozenRows(0);
+  s.getRange(1, 1, s.getMaxRows(), s.getMaxColumns()).breakApart();
+  s.clear();
+  if (h > s.getMaxRows()) s.insertRowsAfter(s.getMaxRows(), h - s.getMaxRows() + 50);
+  if (n > s.getMaxColumns()) s.insertColumnsAfter(s.getMaxColumns(), n - s.getMaxColumns());
+  s.setRowHeights(1, s.getMaxRows(), 23);
+  s.getRange(1, 1, h, n).setNumberFormats(m(x => x.f || '@'))
+    .setValues(t.w.map(r => r.map(v => typeof v === 'string' && /^[=+@-]/.test(v) ? "'" + v : v)))
+    .setBackgrounds(m(x => x.b || '#ffffff')).setFontColors(m(x => x.c || '#202124')).setFontWeights(m(x => x.g ? 'bold' : 'normal'))
+    .setFontSizes(m(x => x.r || 10)).setHorizontalAlignments(m(x => x.h || 'left')).setVerticalAlignment('middle').setFontFamily('Roboto');
+  if (t.czas) s.getRange(t.czas[0], t.czas[1]).setValue('Stan na ' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd.MM.yyyy, HH:mm'));
+  (t.scal || []).forEach(q => s.getRange(q[0], q[1], q[2], q[3]).merge());
+  (t.linie || []).forEach(q => s.getRange(q[0], q[1], q[2], q[3]).setBorder(null, null, true, null, null, true, '#e0e3e7', SpreadsheetApp.BorderStyle.SOLID));
+  (t.ramki || []).forEach(q => s.getRange(q[0], q[1], q[2], q[3]).setBorder(null, true, null, true, null, null, '#ffffff', SpreadsheetApp.BorderStyle.SOLID_THICK));
+  t.szer.forEach((w, i) => s.setColumnWidth(i + 1, w));
+  (t.wys || []).forEach(q => s.setRowHeight(q[0], q[1]));
+  s.setTabColor(t.kolor); s.setHiddenGridlines(true); s.setFrozenRows(t.mroz || 0);
+  if (t.filtr) s.getRange(t.filtr[0], t.filtr[1], t.filtr[2], t.filtr[3]).createFilter();
+  (t.wykresy || []).forEach(q => { try {
+    const c = s.newChart().asColumnChart();
+    q.zakresy.forEach(r => c.addRange(s.getRange(r[0], r[1], r[2], r[3])));
+    s.insertChart(c.setNumHeaders(1).setTitle(q.tytul).setColors(q.kolory).setOption('width', q.szer).setOption('height', q.wys).setOption('legend', { position: 'none' }).setPosition(q.poz[0], q.poz[1], 0, 0).build());
+  } catch (x) { console.log('Wykres pominięty: ' + x); } });
 }
 
 /* ---------- odczyt etykiet: Google Gemini, klucz tylko w tym skrypcie ---------- */

@@ -64,10 +64,11 @@ const nid = () => 'n' + Date.now().toString(36) + Math.random().toString(36).sli
 // ---------- arkusz Google ----------
 const GS = 'Google Sheets';
 const GERR = e => e?.msg ? 'Arkusz: ' + e.msg : e?.bad ? 'Arkusz ma inny układ niż oczekiwany. Nic nie zmieniono.' : 'Nie udało się zaktualizować arkusza. Dane w aplikacji są bezpieczne.';
+let nPow = 0; // samoczynne ponowienia po błędzie
 function syncSoon() { clearTimeout(syncT); syncT = setTimeout(syncSheet, 2500); }
 function showSync() {
   const e = $('#sync'), on = cfg.sheet?.id; e.hidden = !on || !sy.s; if (e.hidden) return;
-  e.innerHTML = sy.s === 'err' ? `<span class="gr">${h(sy.t)}</span><button class="b" data-a="sync">Ponów</button>` : `<span class="m">${sy.s === 'run' ? 'Aktualizuję arkusz Google…' : 'Arkusz Google aktualny, ' + h(sy.t)}</span>`; e.className = sy.s === 'err' ? 'warn row' : 'row';
+  e.innerHTML = sy.s === 'err' ? `<span class="gr">${h(sy.t)}</span><button class="b" data-a="sync">Ponów</button>` : `<span class="m">${sy.s === 'run' ? 'Aktualizuję arkusze Google…' : 'Arkusze Google aktualne, ' + h(sy.t)}</span>`; e.className = sy.s === 'err' ? 'warn row' : 'row';
 }
 async function readTab(tab) {
   const w = HEAD[tab].length, a = colName(w - 1), b = colName(w), x = await mcp.callTool(GS, 'get_values', { spreadsheetId: cfg.sheet.id, range: `'${tab}'!${a}1:${b}` });
@@ -84,8 +85,9 @@ async function syncSheet() {
       const w = HEAD[tab].length, plan = sheetPlan(await readTab(tab), T[tab], w);
       for (const c of plan) await mcp.callTool(GS, 'update_values', { spreadsheetId: cfg.sheet.id, range: `'${tab}'!A${c.row}:${colName(w)}${c.row + c.values.length - 1}`, values: c.values.map(r => r.map(sheetCell)) });
     }
-    const d = new Date(); sy = { s: 'ok', t: `${pad(d.getHours())}:${pad(d.getMinutes())}` };
-  } catch (e) { sy = { s: 'err', t: GERR(e) }; } finally { syncing = false; showSync(); if (again && sy.s === 'ok') syncSoon(); }
+    const nowy = (Dysk.con.wer || 1) >= 2; if (nowy) await Dysk.zestaw(() => zestawienie(tools, svcs, cfg, today().slice(0, 4)));
+    const d = new Date(); nPow = 0; sy = { s: 'ok', t: `${pad(d.getHours())}:${pad(d.getMinutes())}` + (nowy ? '' : '. Zestawienie: zaktualizuj skrypt Google w Ustawieniach.') };
+  } catch (e) { sy = { s: 'err', t: GERR(e) }; } finally { syncing = false; showSync(); if (again && sy.s === 'ok') syncSoon(); else if (sy.s === 'err' && nPow < 3) { nPow++; clearTimeout(syncT); syncT = setTimeout(syncSheet, 20000 * nPow); } }
 }
 
 // ---------- operacje na sztuce ----------
@@ -246,7 +248,7 @@ function drawIssue() {
   $('#ic').innerHTML = sel ? `<div class="st">${P ? '' : `<div class="pick" role="group" aria-label="Maszyna">${cfg.machines.map(m => `<button data-a="im" data-v="${h(m)}" aria-pressed="${cur.m === m}">${h(m)}</button>`).join('')}</div>`}${sel.u.length > 1 && !cur.pid ? `<div class="row"><span class="gr">Ile sztuk</span><div class="qty"><button data-a="iqn" data-n="-1" aria-label="Mniej">−</button><b>${cur.n}</b><button data-a="iqn" data-n="1" aria-label="Więcej">+</button></div></div>` : ''}${dateF('idate', P ? 'Data odłożenia' : 'Data wydania', cur.d)}<button class="b p w big" data-a="igo"${cur.m ? '' : ' disabled'}>${P ? 'Odłóż do ostrzenia' : cur.m ? `Wydaj ${cur.n} szt. na ${h(cur.m)}` : 'Wybierz maszynę'}</button></div>` : '';
 }
 function settings() {
-  open('Ustawienia', `<div class="st"><label class="f">Maszyny, każda w osobnej linii<textarea id="s-m" rows="7">${h(cfg.machines.join('\n'))}</textarea></label><h3>Dane na protokole</h3><label class="f">Firma<input id="s-c" value="${h(cfg.company)}"></label><label class="f">Miejscowość<input id="s-ci" value="${h(cfg.city)}"></label><label class="f">Miejsce odbioru i zwrotu<input id="s-p" value="${h(cfg.place)}"></label><label class="f">Osoba odpowiedzialna<input id="s-o" value="${h(cfg.contact)}"></label><button class="b p w" data-a="ssave">Zapisz</button>${cfg.sheet?.id ? `<h3>Arkusz Google</h3><p class="m">Aplikacja sama przepisuje każdą zmianę do arkusza. Zmiany wpisane ręcznie w arkuszu nie wracają do aplikacji.</p><a class="b w" style="text-align:center;text-decoration:none;color:inherit" href="https://docs.google.com/spreadsheets/d/${encodeURIComponent(cfg.sheet.id)}/edit" target="_blank" rel="noopener">Otwórz arkusz</a><button class="b w" data-a="sync">Synchronizuj arkusz</button>` : ''}${dyskHtml()}</div>`, { w: 'set' });
+  open('Ustawienia', `<div class="st"><label class="f">Maszyny, każda w osobnej linii<textarea id="s-m" rows="7">${h(cfg.machines.join('\n'))}</textarea></label><h3>Dane na protokole</h3><label class="f">Firma<input id="s-c" value="${h(cfg.company)}"></label><label class="f">Miejscowość<input id="s-ci" value="${h(cfg.city)}"></label><label class="f">Miejsce odbioru i zwrotu<input id="s-p" value="${h(cfg.place)}"></label><label class="f">Osoba odpowiedzialna<input id="s-o" value="${h(cfg.contact)}"></label><button class="b p w" data-a="ssave">Zapisz</button>${cfg.sheet?.id ? `<h3>Arkusz Google</h3><p class="m">Aplikacja sama przepisuje każdą zmianę do arkusza. Zmiany wpisane ręcznie w arkuszu nie wracają do aplikacji.</p><a class="b w" style="text-align:center;text-decoration:none;color:inherit" href="https://docs.google.com/spreadsheets/d/${encodeURIComponent(cfg.sheet.id)}/edit" target="_blank" rel="noopener">Otwórz arkusz z danymi</a>${/^https:\/\/docs\.google\.com\//.test(Dysk.con.zest || '') ? `<a class="b p w" style="text-align:center;text-decoration:none" href="${h(Dysk.con.zest)}" target="_blank" rel="noopener">Otwórz zestawienie</a>` : (Dysk.con.wer || 1) < 2 ? '<p class="warn">Aby powstało zestawienie z zakładkami maszyn i magazynu, zaktualizuj skrypt Google (niżej).</p>' : ''}<button class="b w" data-a="sync">Synchronizuj arkusze</button>` : ''}${dyskHtml()}</div>`, { w: 'set' });
 }
 
 // ---------- Dysk Google ----------
@@ -383,7 +385,7 @@ const A = {
     for (const x of S.draft) for (let i = 0; i < x.qty; i++) { const n = { code: x.code, sym: x.sym, type: x.type, D: x.D, d: x.d, L: x.L, l: x.l, z: x.z, mat: x.mat, cond: 'nowy', loc: x.loc, note: x.note, price: x.price, Dact: null, iss: null, end: null, why: null, mach: null, rec: d, doc: S.doc, hist: [{ t: d, x: 'Przyjęcie dostawy' + (S.doc ? ' ' + S.doc : '') }] }; ops.push(['tools/' + nid(), cfg.machines.includes(x.to) ? issue(n, x.to, d) : n]); }
     const b = $('[data-a=recv]'); b.disabled = true; b.textContent = 'Zapisuję…'; if (await commit(ops, `Przyjęto ${ops.length} szt.` + (S.draft.some(x => x.to) ? ' i wydano na maszynę' : ''))) { S.draft = []; S.doc = recD = ''; S.f = 'stock'; S.q = ''; clearF(); } render();
   },
-  sync() { if (dlg.open) dlg.close(); syncSheet(); },
+  sync() { if (dlg.open) dlg.close(); nPow = 0; syncSheet(); },
   konfok() { Dysk.st.konf.length = 0; net(); },
   async dnow(v, d, b) { b.disabled = true; const r = await Dysk.sync(); b.disabled = false; net(); toast(Dysk.left() || r && !r.ok ? Dysk.st.err || 'Zapis trwa.' : 'Zapisano na Dysku.'); if (r?.ok) syncSoon(); },
   async dcon(v, d, b) { b.disabled = true; b.textContent = 'Łączę…'; const m = await Dysk.connect($('#dk').value); if (!m) return location.reload(); b.disabled = false; b.textContent = 'Połącz'; toast(m); },
@@ -422,6 +424,7 @@ dlg.addEventListener('close', () => { ctl?.abort(); cur = null; document.body.ap
 dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
 
 // ---------- start ----------
+document.addEventListener('visibilitychange', () => { if (!document.hidden && live && sy.s === 'err') { nPow = 0; syncSoon(); } });
 let q = 0; const later = () => { if (!q) q = requestAnimationFrame(() => { q = 0; $('#syms').innerHTML = [...new Set(tools.map(t => t.sym))].sort().map(s => `<option value="${h(s)}">`).join(''); const a = document.activeElement; if (dlg.open) { if (cur?.w === 'issue' && !['idate'].includes(a?.id)) drawIssue(); return; } if (['doc', 'svn', 'svw', 'recd', 'svd'].includes(a?.id) || S.tab === 'przyj' && $('#rd')?.innerHTML) return; render(); }); };
 async function start() {
   render(); if (!Dysk.on) return; let done = false;

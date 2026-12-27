@@ -11,6 +11,7 @@ Działa w przeglądarce telefonu i komputera, także bez internetu.
 |---|---|
 | `index.html`, `app.js` | widoki i obsługa |
 | `logic.js` | obliczenia, raporty, układ arkusza |
+| `zest.js` | treść i wygląd arkusza „Stan narzędzi - zestawienie” |
 | `dysk.js` | pamięć telefonu i synchronizacja ze skryptem Google |
 | `skrypt-google.txt` | skrypt Google Apps Script: baza, kopie, arkusz, odczyt etykiet |
 | `sw.js`, `manifest.webmanifest` | praca bez internetu i ikona na telefonie |
@@ -21,6 +22,11 @@ Działa w przeglądarce telefonu i komputera, także bez internetu.
 - Każdego dnia ze zmianami powstaje kopia. Na Dysku zostaje ostatnich 90.
 - Dostęp chroni klucz, który tworzy funkcja `start`. Klucz i kod połączenia nigdy nie trafiają do repozytorium.
 - Etykiety odczytuje Google Gemini. Klucz API jest zapisany tylko w skrypcie Google. Model można zmienić właściwością skryptu `MODEL`.
+
+## Arkusze
+
+- Arkusz z danymi (zakładki Narzędzia, Operacje, Listy) dostaje tylko zmienione wiersze.
+- „Stan narzędzi - zestawienie” skrypt tworzy sam przy pierwszej synchronizacji. Po każdej zmianie aplikacja przelicza zakładki, a skrypt rysuje od nowa tylko te, które się zmieniły. Wygląd poprawia się w `zest.js`, bez aktualizacji skryptu.
 
 ## Instalacja
 

@@ -8,7 +8,7 @@ const Dysk = (() => {
   const saveCon = () => { try { localStorage.setItem(KC, JSON.stringify(con)); } catch { } };
   const save = () => { try { localStorage.setItem(K, JSON.stringify(B)); } catch { throw { code: 'quota_exceeded' }; } };
   const left = () => Object.keys(B.zm).length;
-  const ERR = r => ({ offline: 'Brak internetu.', siec: 'Nie udało się połączyć ze skryptem Google.', klucz: 'Kod połączenia ma zły klucz.', wersja: 'Skrypt Google jest w starszej wersji. Zaktualizuj go.', bezklucza: 'Brak klucza Gemini. Dodaj go w Ustawieniach albo wpisz symbol ręcznie.', limit: 'Limit odczytów Gemini wyczerpany. Spróbuj później albo wpisz symbol ręcznie.', pusto: 'Gemini nic nie odczytał. Zrób zdjęcie bliżej.', brak: 'Nie ma już tej kopii.' })[r.err] || 'Skrypt zgłosił błąd: ' + (r.opis || r.err);
+  const ERR = r => ({ offline: 'Brak internetu.', siec: 'Nie udało się połączyć ze skryptem Google.', klucz: 'Kod połączenia ma zły klucz.', wersja: 'Skrypt Google jest w starszej wersji. Zaktualizuj go.', bezklucza: 'Brak klucza Gemini. Dodaj go w Ustawieniach albo wpisz symbol ręcznie.', limit: 'Limit odczytów Gemini wyczerpany. Spróbuj później albo wpisz symbol ręcznie.', pusto: 'Gemini nic nie odczytał. Zrób zdjęcie bliżej.', brak: 'Nie ma już tej kopii.', stare: 'Dane zmieniły się na innym urządzeniu. Ponów.' })[r.err] || 'Skrypt zgłosił błąd: ' + (r.opis || r.err);
   async function call(op, o = {}, { c = con, signal, ms = 60000 } = {}) {
     if (navigator.onLine === false) return { ok: false, err: 'offline' };
     const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms), ab = () => ac.abort(); signal?.addEventListener('abort', ab);
@@ -17,7 +17,7 @@ const Dysk = (() => {
   }
   const tell = () => state.forEach(f => f()), fire = () => subs.forEach(f => f());
   const soon = (ms = 1500) => { clearTimeout(timer); timer = setTimeout(sync, ms); };
-  const took = r => { for (const k of ['folder', 'folderNazwa', 'gemini', 'wer', 'kopiaErr']) if (r[k] !== undefined) con[k] = r[k]; };
+  const took = r => { for (const k of ['folder', 'folderNazwa', 'gemini', 'wer', 'kopiaErr', 'zest']) if (r[k] !== undefined) con[k] = r[k]; };
   async function sync() {
     if (!con) return; if (busy) { more = true; return; } busy = true; more = false; clearTimeout(timer);
     const sent = { ...B.zm }, r = await call('sync', { od: B.rev, zmiany: Object.keys(sent).map(p => ({ p, d: B.docs[p] || null, b: B.v[p] || 0 })) });
@@ -54,6 +54,17 @@ const Dysk = (() => {
       if (!r.ok) throw { code: 'dysk', msg: ERR(r) }; return { payload: { range: i.range, values: r.values } };
     },
   };
+  // zestawienie: mk() liczy zakładki z bieżących danych, skrypt rysuje tylko te, które się zmieniły
+  async function zestaw(mk) {
+    let r = { ok: false, err: 'stare' };
+    for (let i = 0; i < 4 && r.err === 'stare'; i++) {
+      if (i || left()) { const x = await sync(); if (left() || x && !x.ok) throw { msg: st.err || 'Zmiany czekają na zapis na Dysku.' }; }
+      const rev = B.rev, tab = mk().map((t, nr) => ({ t, nr, skrot: hash(t) }));
+      r = await call('zestaw', { rev, lista: tab.map(x => ({ nazwa: x.t.nazwa, skrot: x.skrot })) });
+      if (r.ok) { con.zest = r.zest; saveCon(); const brak = r.brak; for (const x of tab) if (r.ok && brak.includes(x.t.nazwa)) r = await call('zestaw', { rev, ...x }, { ms: 120000 }); }
+    }
+    if (!r.ok) throw { msg: ERR(r) };
+  }
   const b64 = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = no; r.readAsDataURL(b); });
   const sample = {
     limits: async () => ({ images: { maxCount: 4 } }),
@@ -73,7 +84,7 @@ const Dysk = (() => {
     B = { rev: r.rev, v: r.v, docs, zm: {} }; try { save(); } catch { return 'Pamięć telefonu jest pełna.'; } con = c; took(r); con.last = Date.now(); saveCon(); navigator.storage?.persist?.().catch(() => { }); return '';
   }
   addEventListener('online', () => soon(200)); document.addEventListener('visibilitychange', () => { if (document.hidden) { if (left()) sync(); } else soon(200); });
-  return { get on() { return !!con; }, get con() { return con || {}; }, st, left, sync, call, ERR, connect, onState: f => state.push(f),
+  return { get on() { return !!con; }, get con() { return con || {}; }, st, left, sync, call, ERR, connect, zestaw, onState: f => state.push(f),
     off() { con = null; B = { rev: 0, v: {}, docs: {}, zm: {} }; localStorage.removeItem(KC); localStorage.removeItem(K); },
     async gemini(klucz) { const r = await call('gemini', { klucz }); if (r.ok) { con.gemini = r.gemini; saveCon(); } return r; },
     use: async n => con ? ({ db, mcp, sample, downloads })[n] || null : null };

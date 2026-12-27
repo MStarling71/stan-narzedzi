@@ -211,4 +211,4 @@ function pdfFromJpegs(pages) {
   put(`xref\n0 ${n}\n0000000000 65535 f \n` + off.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<</Size ${n}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`);
   const out = new Uint8Array(len); let o = 0; for (const b of parts) { out.set(b, o); o += b.length; } return out;
 }
-if (typeof module !== 'undefined') module.exports = { passF, noDim, span, moveDate, moveOps, real, actTxt, dayOk, today, norm, eanOk, decode, shelfFor, groups, lookup, search, draftFrom, usage, yearOf, lowStock, csv, HEAD, sheetTables, sheetPlan, sheetCell, colName, pdfFromJpegs, toNum };
+if (typeof module !== 'undefined') module.exports = { isGone, place, statusOf, serial, hash, SHELVES, PREP, SHARP, passF, noDim, span, moveDate, moveOps, real, actTxt, dayOk, today, norm, eanOk, decode, shelfFor, groups, lookup, search, draftFrom, usage, yearOf, lowStock, csv, HEAD, sheetTables, sheetPlan, sheetCell, colName, pdfFromJpegs, toNum };
