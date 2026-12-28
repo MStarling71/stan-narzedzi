@@ -101,10 +101,11 @@ const prep = (t, date) => ev({ ...t, loc: PREP, mach: cfg.machines.includes(t.lo
 
 // ---------- odczyt zdjęć ----------
 const toJpeg = f => new Promise((ok, no) => { const u = URL.createObjectURL(f), i = new Image(); i.onload = () => { const k = Math.min(1, 2200 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas'); c.width = i.naturalWidth * k; c.height = i.naturalHeight * k; c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(u); c.toBlob(b => b ? ok(b) : no({ code: 'image_rejected' }), 'image/jpeg', .9); }; i.onerror = () => { URL.revokeObjectURL(u); no({ code: 'image_rejected' }); }; i.src = u; });
-const PROMPT = `Na zdjęciach są etykiety z pudełek narzędzi CNC (frezy, wiertła, tarcze, uchwyty) albo samo narzędzie. Odczytaj każdą etykietę.
-Zwróć wyłącznie JSON: {"items":[{"barcode":string|null,"symbol":string|null,"type":string|null,"D":number|null,"d":number|null,"L":number|null,"l":number|null,"z":string|null,"material":string|null,"qty":number,"price":number|null,"note":string|null,"unsure":string|null}]}
+const PROMPT = `Na zdjęciach są etykiety z pudełek narzędzi CNC (frezy, wiertła, tarcze, uchwyty) albo samo narzędzie z oznaczeniem na trzpieniu. Odczytaj każdą etykietę lub oznaczenie.
+Zwróć wyłącznie JSON: {"items":[{"barcode":string|null,"symbol":string|null,"type":string|null,"D":number|null,"d":number|null,"L":number|null,"l":number|null,"z":string|null,"material":string|null,"qty":number,"price":number|null,"note":string|null,"unsure":string|null,"alts":string[]}]}
 Zasady:
-- symbol: dokładnie oznaczenie katalogowe producenta, znak po znaku, np. SP01.08.022.060.08R, THM941-0600-L20, DTA.10.025.12.0SR. Nie poprawiaj i nie uzupełniaj.
+- symbol: dokładnie oznaczenie katalogowe producenta, znak po znaku, np. SP01.08.022.060.08R, THM941-0600-L20, DTA.10.025.12.0SR. Nie poprawiaj i nie uzupełniaj. Bez nazwy producenta, wymiarów z opisem, numeru partii, daty i ceny.
+- alts: do 3 innych możliwych odczytów symbolu, gdy któryś znak jest niepewny (np. 0 albo O, 8 albo B) albo gdy na zdjęciu jest drugie oznaczenie, które też może być symbolem. Inaczej [].
 - barcode: cyfry pod kodem kreskowym (zwykle 13). Jeśli cyfry są nieczytelne, null.
 - D średnica robocza, d średnica trzpienia, L długość całkowita, l długość robocza w mm, z liczba ostrzy (np. "2+2"). Tylko to, co widać na etykiecie, inaczej null.
 - type: jedna z wartości ${JSON.stringify(TYPES)} albo null.
@@ -146,7 +147,7 @@ function render() {
 const V = {
   stan() {
     if (!$('#q')) {
-      view.innerHTML = `<div class="st"><button class="b p w big" data-a="issue">Wydaj na maszynę</button><input class="i" id="q" type="search" placeholder="Symbol, kod, Ø6…" aria-label="Szukaj narzędzia" value="${h(S.q)}"></div>
+      view.innerHTML = `<div class="st"><button class="b p w big" data-a="issue">Wydaj na maszynę</button><button class="b w big" data-a="find">${cam}Znajdź narzędzie</button><input class="i" id="q" type="search" placeholder="Symbol, kod, Ø6…" aria-label="Szukaj narzędzia" value="${h(S.q)}"></div>
 <div class="chips" id="fc"></div><details id="fd"${S.fo ? ' open' : ''}><summary class="b"><span id="fs"></span></summary><div class="st" style="padding-top:12px"><label class="f">Typ<select id="ty"></select></label><div class="g2"><label class="f">Średnica robocza Ø<select id="dD"></select></label><label class="f">Średnica trzpienia<select id="dd"></select></label></div>${[['l', 'Długość robocza l, mm'], ['L', 'Długość całkowita L, mm']].map(([k, n]) => `<div role="group" aria-label="${n}"><span class="fl">${n}</span><div class="g2">${[['1', 'od'], ['2', 'do']].map(([j, w]) => `<input class="i" data-f="${k + j}" inputmode="decimal" autocomplete="off" placeholder="${w}" aria-label="${n}, ${w}" value="${h(S[k + j])}">`).join('')}</div></div>`).join('')}</div></details><button class="b w" id="fx" data-a="fclr" style="margin-top:10px">Wyczyść filtry</button><p class="m" id="cnt" style="padding:10px 0"></p><ul class="li" id="list"></ul>`;
     }
     const n = { stock: 0, mach: 0, sharp: 0, gone: 0 }; tools.forEach(t => n[place(t, cfg)]++); const low = lowStock(tools, cfg.mins), lk = new Set(low.map(x => x.k));
@@ -203,7 +204,8 @@ ${zamHtml(zr)}
 ${downloads ? '<section><button class="b w" data-a="csv">Pobierz cały stan jako CSV (Excel)</button></section>' : ''}`;
   },
 };
-const dcard = (x, i) => `<li style="padding:12px 0" class="st"><div class="row" style="align-items:flex-start"><div class="gr"><b style="font-size:18px;overflow-wrap:anywhere">${h(x.sym || 'Bez symbolu')}</b> <span class="tag">${x.known ? 'z kartoteki' : 'nowy symbol'}</span>${sil(x)}<p class="m">${h(dims(x))}<br>${x.code ? 'kod ' + h(x.code) + ' · ' : ''}${x.price != null ? zl(x.price) : 'bez ceny'} · ${h(x.loc)}</p></div><div class="qty"><button data-a="q" data-v="${i}" data-n="-1" aria-label="Mniej">−</button><b>${x.qty}</b><button data-a="q" data-v="${i}" data-n="1" aria-label="Więcej">+</button></div></div>${x.w.map(w => `<p class="warn">${h(w)}</p>`).join('')}<label class="f">Dokąd trafia<select id="to-${i}" data-to="${i}"><option value="">Magazyn: ${h(x.loc)}</option>${cfg.machines.map(m => `<option value="${h(m)}"${x.to === m ? ' selected' : ''}>Od razu na ${h(m)}</option>`).join('')}</select></label><div class="g2"><button class="b" data-a="dedit" data-v="${i}">Popraw dane</button><button class="b r" data-a="drm" data-v="${i}">Usuń</button></div></li>`;
+const simDraft = (x, i) => { if (x.known || x.nosim) return ''; const a = similar(tools, x, 3); return a.length ? `<div class="st"><p class="m">Tego symbolu nie ma w kartotece. Jeśli to jeden z podobnych, wybierz go:</p>${a.map(g => simBtn(g, 'dsim', `w ewidencji ${g.u.filter(t => !isGone(t)).length} szt.`, ` data-n="${i}"`)).join('')}</div>` : ''; };
+const dcard = (x, i) => `<li style="padding:12px 0" class="st"><div class="row" style="align-items:flex-start"><div class="gr"><b style="font-size:18px;overflow-wrap:anywhere">${h(x.sym || 'Bez symbolu')}</b> <span class="tag">${x.known ? 'z kartoteki' : 'nowy symbol'}</span>${sil(x)}<p class="m">${h(dims(x))}<br>${x.code ? 'kod ' + h(x.code) + ' · ' : ''}${x.price != null ? zl(x.price) : 'bez ceny'} · ${h(x.loc)}</p></div><div class="qty"><button data-a="q" data-v="${i}" data-n="-1" aria-label="Mniej">−</button><b>${x.qty}</b><button data-a="q" data-v="${i}" data-n="1" aria-label="Więcej">+</button></div></div>${x.w.map(w => `<p class="warn">${h(w)}</p>`).join('')}${simDraft(x, i)}<label class="f">Dokąd trafia<select id="to-${i}" data-to="${i}"><option value="">Magazyn: ${h(x.loc)}</option>${cfg.machines.map(m => `<option value="${h(m)}"${x.to === m ? ' selected' : ''}>Od razu na ${h(m)}</option>`).join('')}</select></label><div class="g2"><button class="b" data-a="dedit" data-v="${i}">Popraw dane</button><button class="b r" data-a="drm" data-v="${i}">Usuń</button></div></li>`;
 
 // ---------- okna ----------
 let cur = null;
@@ -244,12 +246,32 @@ function variants(q) {
   const m = new Map(); for (const t of search(tools.filter(isShelf), q)) { const k = [norm(t.sym), t.cond, t.loc, t.Dact, t.lact, t.Lact, t.note].join('|'); if (!m.has(k)) m.set(k, []); m.get(k).push(t); }
   return [...m].map(([k, u]) => ({ k, u })).sort((a, b) => a.u[0].sym.localeCompare(b.u[0].sym) || (b.u[0].cond === 'używany') - (a.u[0].cond === 'używany'));
 }
+// Symbolu nie ma w magazynie: najpierw podobne z półek, potem gdzie indziej jest dokładnie ten
+function noStock() {
+  const r = { ...(cur.read || {}), sym: cur.q }, ex = findExact(r), sim = similar(tools.filter(isShelf), r).filter(g => g.k !== ex?.k), el = ex ? tools.filter(t => norm(t.sym) === ex.k && !isGone(t)) : [];
+  return `<li class="st" style="padding:12px 0"><p class="warn">${ex ? `${h(ex.sym)}: brak w magazynie${el.length ? '. Według aplikacji jest tutaj: ' + h(where(el).map(([l, u]) => `${l} (${u.length})`).join(', ')) : ''}.` : `Nie ma w magazynie symbolu „${h(cur.q)}”.`}</p>${sim.length ? `<h3>Podobne w magazynie</h3>${sim.map(g => simBtn(g, 'isim', `${g.u.length} szt., ${[...new Set(g.u.map(t => t.loc))].join(', ')}`)).join('')}` : ''}${el.length ? `<button class="b w" data-a="group" data-v="${h(ex.k)}">Pokaż ${h(ex.sym)}</button>` : ''}<button class="b w" data-a="rnew">To nowe narzędzie: przyjmij i wydaj</button></li>`;
+}
+const simBtn = (g, a, txt, x = '') => `<button class="b w" style="text-align:left;justify-content:flex-start" data-a="${a}" data-v="${h(g.k)}"${x}><span><b style="overflow-wrap:anywhere">${h(g.sym)}</b><br><span class="m" style="font-weight:400">${h(dims(g.u[0]))}<br>${h(txt)}</span></span></button>`;
+const where = u => { const m = new Map(); [...u].sort((a, b) => 'stock,mach,sharp,gone'.indexOf(place(a, cfg)) - 'stock,mach,sharp,gone'.indexOf(place(b, cfg)) || a.loc.localeCompare(b.loc)).forEach(t => { if (!m.has(t.loc)) m.set(t.loc, []); m.get(t.loc).push(t); }); return [...m]; };
+const findExact = r => { const x = lookup(tools, { code: eanOk(r.code) === false ? '' : r.code, sym: r.sym }); return x ? groups(tools).find(g => g.k === norm(x.t.sym)) : null; };
+// ---------- znajdź narzędzie: zdjęcie albo symbol, wynik: gdzie są wszystkie sztuki ----------
+function findDlg(q = '') { cur = { w: 'find', q, read: null }; const st = cur; open('Znajdź narzędzie', `<div class="st">${photoBtn('pf', 'Zrób zdjęcie', false, 'p w')}<div id="ri"></div><label class="f">Symbol lub kod<input id="fq" type="search" autocapitalize="characters" autocomplete="off" value="${h(q)}" placeholder="np. THM941-0600"></label><div id="fl" class="st"></div></div>`, st); findDraw(); }
+function findCard(g) {
+  const t = g.u[0], liv = g.u.filter(x => !isGone(x)), gone = g.u.length - liv.length;
+  return `<div class="box st"><div><b style="font-size:18px;overflow-wrap:anywhere">${h(g.sym)}</b>${sil(t)}<p class="m">${h(dims(t))}</p></div><ul class="li">${where(liv).map(([l, u]) => { const d = u.map(x => x.iss).filter(Boolean).sort().at(-1); return `<li><button class="t" data-a="${u.length === 1 ? 'unit' : 'group'}" data-v="${h(u.length === 1 ? u[0].id : g.k)}"><span>${tag(l)}<br><span class="m">${h([place(u[0], cfg) === 'stock' ? 'magazyn' : place(u[0], cfg) === 'mach' ? 'maszyna' + (d ? ', wydany ' + pl(d) : ', bez daty wydania') : 'ostrzenie', [...new Set(u.map(x => x.cond).filter(Boolean))].join(', ')].filter(Boolean).join(' · '))}</span></span><span class="n">${u.length}</span></button></li>`; }).join('') || '<li class="m" style="padding:10px 0">Żadnej sprawnej sztuki w ewidencji.</li>'}</ul>${gone ? `<p class="m">Zużyte lub zniszczone: ${gone} szt.</p>` : ''}<button class="b w" data-a="group" data-v="${h(g.k)}">Wszystkie sztuki i działania</button></div>`;
+}
+function findDraw() {
+  if (cur?.w !== 'find' || !$('#fl')) return; const q = cur.q.trim(), r = { ...(cur.read || {}), sym: q }; if (!q && !cur.read) { $('#fl').innerHTML = '<p class="m">Zrób zdjęcie etykiety lub oznaczenia na trzpieniu albo wpisz symbol. Zobaczysz, gdzie są wszystkie sztuki.</p>'; return; }
+  const ex = findExact(r), hit = ex ? [ex] : q ? groups(search(tools, q)).map(g => groups(tools).find(x => x.k === g.k)) : [], sim = ex && !cur.read || hit.length > 1 ? [] : similar(tools, r, 6).filter(g => !hit.some(x => x.k === g.k));
+  $('#fl').innerHTML = (hit.length ? hit.slice(0, 15).map(findCard).join('') + (hit.length > 15 ? `<p class="m">Jeszcze ${hit.length - 15}. Doprecyzuj symbol.</p>` : '') : `<p class="warn">${q ? `W ewidencji nie ma symbolu „${h(q)}”.` : 'Nie odczytano symbolu.'}${sim.length ? ' Porównaj podobne z oznaczeniem na narzędziu.' : ''}</p>`)
+    + (sim.length ? `${hit.length ? '<details><summary>To nie to? Pokaż podobne</summary><div class="st">' : '<h3>Podobne symbole</h3>'}${sim.map(g => simBtn(g, 'fsim', where(g.u.filter(t => !isGone(t))).map(([l, u]) => `${l}: ${u.length}`).join(' · ') || 'tylko zużyte')).join('')}${hit.length ? '</div></details>' : ''}` : '');
+}
 function drawIssue() {
   if (cur?.w !== 'issue') return; const l = $('#il'); if (!l) return;
   const all = variants(cur.q); if (cur.pid) { cur.v = all.find(x => x.u.some(t => t.id === cur.pid))?.k || ''; } else if (all.length === 1) cur.v = all[0].k;
   const sel = all.find(x => x.k === cur.v); if (!sel) cur.v = ''; const show = cur.q ? all.slice(0, 40) : [];
   if (sel) cur.n = Math.min(cur.n, cur.pid ? 1 : sel.u.length);
-  l.innerHTML = !cur.q ? '<li class="m" style="padding:10px 0">Zrób zdjęcie etykiety albo zacznij wpisywać symbol.</li>' : (show.map(x => { const t = x.u[0]; return `<li><button class="t" data-a="iv" data-v="${h(x.k)}" aria-pressed="${x.k === cur.v}" style="${x.k === cur.v ? 'background:var(--soft);box-shadow:0 0 0 8px var(--soft)' : ''}"><span><b>${h(t.sym)}</b><br><span class="m">${h([t.cond, t.loc, actTxt(t), dims(t), t.note].filter(Boolean).join(' · '))}</span></span><span class="m">${x.k === cur.v ? '<b>wybrany</b><br>' : ''}${x.u.length} szt.</span></button></li>`; }).join('') || '<li class="st"><p class="warn">Tego narzędzia nie ma w magazynie.</p><button class="b p w" data-a="rnew">Przyjmij i od razu wydaj</button></li>') + (all.length > 40 ? `<li class="m">Jeszcze ${all.length - 40}. Doprecyzuj symbol.</li>` : '');
+  l.innerHTML = !cur.q ? '<li class="m" style="padding:10px 0">Zrób zdjęcie etykiety albo zacznij wpisywać symbol.</li>' : (show.map(x => { const t = x.u[0]; return `<li><button class="t" data-a="iv" data-v="${h(x.k)}" aria-pressed="${x.k === cur.v}" style="${x.k === cur.v ? 'background:var(--soft);box-shadow:0 0 0 8px var(--soft)' : ''}"><span><b>${h(t.sym)}</b><br><span class="m">${h([t.cond, t.loc, actTxt(t), dims(t), t.note].filter(Boolean).join(' · '))}</span></span><span class="m">${x.k === cur.v ? '<b>wybrany</b><br>' : ''}${x.u.length} szt.</span></button></li>`; }).join('') || noStock()) + (all.length > 40 ? `<li class="m">Jeszcze ${all.length - 40}. Doprecyzuj symbol.</li>` : '');
   const P = cur.m === PREP;
   $('#ic').innerHTML = sel ? `<div class="st">${P ? '' : `<div class="pick" role="group" aria-label="Maszyna">${cfg.machines.map(m => `<button data-a="im" data-v="${h(m)}" aria-pressed="${cur.m === m}">${h(m)}</button>`).join('')}</div>`}${sel.u.length > 1 && !cur.pid ? `<div class="row"><span class="gr">Ile sztuk</span><div class="qty"><button data-a="iqn" data-n="-1" aria-label="Mniej">−</button><b>${cur.n}</b><button data-a="iqn" data-n="1" aria-label="Więcej">+</button></div></div>` : ''}${dateF('idate', P ? 'Data odłożenia' : 'Data wydania', cur.d)}<button class="b p w big" data-a="igo"${cur.m ? '' : ' disabled'}>${P ? 'Odłóż do ostrzenia' : cur.m ? `Wydaj ${cur.n} szt. na ${h(cur.m)}` : 'Wybierz maszynę'}</button></div>` : '';
 }
@@ -322,14 +344,16 @@ async function save(filename, data) { try { await downloads.save({ filename, dat
 // ---------- aparat ----------
 const camD = $('#cam'), LINK = location.origin + location.pathname;
 let camS = null;
+const altsOf = x => (Array.isArray(x.alts) ? x.alts : []).filter(s => typeof s === 'string').slice(0, 3);
 async function usePhotos(id, f) {
   if (id === 'ph') { const r = await read(f, $('#rd')); if (r?.length) { const m = $('#rd')?.innerHTML || ''; S.draft.push(...r.map(x => draftFrom(x, tools))); if (S.tab === 'przyj') { render(); if ($('#rd')) $('#rd').innerHTML = m; } else toast(`Odczytano ${r.length} pozycji. Są w zakładce Przyjmij.`); } }
+  else if (id === 'pf') { const st = cur; if (!$('#ri')) return; const r = await read([f[0]], $('#ri')); if (r?.length && cur === st && dlg.open) { const x = r[0]; st.read = { code: String(x.barcode ?? '').replace(/\s/g, ''), alts: altsOf(x), ...Object.fromEntries(['D', 'd', 'l', 'L'].map(k => [k, toNum(x[k])])) }; st.q = String(x.symbol ?? '').trim(); $('#fq').value = st.q; if (r.length > 1) $('#ri').innerHTML = '<p class="warn">Na zdjęciu jest kilka oznaczeń, użyto pierwszego.</p>'; findDraw(); } }
   else { const st = cur; if (!$('#ri')) return; const r = await read([f[0]], $('#ri')); if (r?.length && cur === st && dlg.open) { const x = draftFrom(r[0], tools); st.q = x.sym || x.code; st.read = x; st.pid = st.v = ''; $('#iq').value = st.q; if (x.w.length || r.length > 1) $('#ri').innerHTML = `<p class="warn">${h([r.length > 1 ? 'Na zdjęciu jest kilka etykiet, użyto pierwszej.' : '', ...x.w].join(' '))}</p>`; drawIssue(); } }
   keep();
 }
 const camStop = () => { const c = camS; camS = null; c?.stream?.getTracks().forEach(t => t.stop()); $('#camv').srcObject = null; };
 const camMsg = (m, link) => { $('#camm').hidden = false; $('#camm').innerHTML = `<p>${h(m)}</p>${link ? `<p style="overflow-wrap:anywhere;user-select:all">${LINK}</p><button class="b" data-a="camlink">Kopiuj adres</button>` : ''}`; };
-const camDraw = () => { const n = camS?.shots.length || 0, one = camS?.id === 'pi', full = n >= (imgLim?.maxCount || 1); $('#camok').hidden = one || !n; $('#camok').textContent = `Odczytaj (${n})`; $('#camgo').disabled = !camS?.stream || full; $('#camtip').textContent = !camS?.stream ? '' : one ? 'Jedna etykieta, z bliska' : full ? 'Limit zdjęć w jednej turze' : n ? 'Dorób kolejne albo odczytaj' : '1–4 etykiety na zdjęciu, z bliska'; };
+const camDraw = () => { const n = camS?.shots.length || 0, one = /^p[if]$/.test(camS?.id || ''), full = n >= (imgLim?.maxCount || 1); $('#camok').hidden = one || !n; $('#camok').textContent = `Odczytaj (${n})`; $('#camgo').disabled = !camS?.stream || full; $('#camtip').textContent = !camS?.stream ? '' : one ? 'Jedna etykieta, z bliska' : full ? 'Limit zdjęć w jednej turze' : n ? 'Dorób kolejne albo odczytaj' : '1–4 etykiety na zdjęciu, z bliska'; };
 async function camOpen(id) {
   camStop(); const c = camS = { id, shots: [], stream: null }; $('#camm').hidden = true; $('#camt').hidden = true; if (!camD.open) camD.showModal(); camDraw();
   try {
@@ -350,7 +374,7 @@ async function camShot() {
   const c = camS, v = $('#camv'); if (!c?.stream || !v.videoWidth || c.wait) return; c.wait = true;
   const k = document.createElement('canvas'); k.width = v.videoWidth; k.height = v.videoHeight; k.getContext('2d').drawImage(v, 0, 0);
   const b = await new Promise(r => k.toBlob(r, 'image/jpeg', .92)); c.wait = false; if (camS !== c || !b) return;
-  c.shots.push(b); v.animate?.([{ opacity: .2 }, { opacity: 1 }], 180); if (c.id === 'pi') camUse(); else camDraw();
+  c.shots.push(b); v.animate?.([{ opacity: .2 }, { opacity: 1 }], 180); if (c.id !== 'ph') camUse(); else camDraw();
 }
 function camUse() { const c = camS; if (!c?.shots.length) return; camD.close(); usePhotos(c.id, c.shots); }
 camD.addEventListener('close', camStop);
@@ -423,6 +447,9 @@ const A = {
   dall() { const a = dostVis(), all = a.every(g => cur.on.has(g.k)); a.forEach(g => all ? cur.on.delete(g.k) : cur.on.add(g.k)); dostDraw(); },
   async dsav() { const n = val('d-n'), a = [...cur.on]; if (!a.length) return toast('Zaznacz symbole.'); if (!n) return toast('Podaj dostawcę.'); const dost = { ...cfg.dost }; a.forEach(k => dost[k] = n); if (await commit([['settings/main', { ...cfg, dost }]], `${n}: ${a.length} symboli`) && cur?.w === 'dost') { cur.on.clear(); dostDraw(); } },
   more(v) { const t = groups(tools).find(g => g.k === v).u[0]; S.draft.push(draftFrom({ symbol: t.sym, barcode: t.code }, tools)); dlg.close(); A.tab('przyj'); },
+  find() { findDlg(); }, fsim(v) { const g = groups(tools).find(g => g.k === v); if (!g) return; cur.q = g.sym; cur.read = null; $('#fq').value = g.sym; findDraw(); dlg.scrollTop = 0; },
+  isim(v) { const g = groups(tools).find(g => g.k === v); if (!g) return; cur.q = g.sym; cur.read = null; cur.pid = cur.v = ''; $('#iq').value = g.sym; $('#ri').innerHTML = ''; drawIssue(); },
+  dsim(v, d) { const x = S.draft[+d.n], g = groups(tools).find(g => g.k === v); if (!x || !g) return; const n = draftFrom({ symbol: g.sym, price: x.price, qty: x.qty, note: x.note }, tools); S.draft[+d.n] = { ...n, to: x.to }; render(); },
   q(v, d) { const x = S.draft[v]; x.qty = Math.max(1, Math.min(200, x.qty + +d.n)); render(); }, drm(v) { S.draft.splice(v, 1); render(); },
   clr(v, d, b) { if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = 'Na pewno odrzucić? Dotknij jeszcze raz'; return; } S.draft = []; S.doc = ''; render(); },
   rnew() { const x = cur.read || draftFrom({ symbol: cur.q }, tools), m = cur.m; x.to = m === PREP ? '' : m; x.qty = 1; S.draft.push(x); dlg.close(); A.tab('przyj'); },
@@ -455,7 +482,7 @@ function dedit(i) {
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; A[b.dataset.a](b.dataset.v, b.dataset, b); keep(); });
 document.addEventListener('input', e => {
   const t = e.target, v = t.value;
-  if (t.id === 'q') { S.q = v; V.stan(); } else if (t.dataset.f) { S[t.dataset.f] = v; V.stan(); } else if (t.id === 'iq') { cur.q = v.trim(); cur.read = null; cur.pid = ''; cur.v = ''; drawIssue(); } else if (t.id === 'doc') S.doc = v; else if (t.id === 'rdost') S.dost = v; else if (t.id === 'd-q') dostDraw(); else if (t.id === 'recd') recD = v; else if (t.id === 'svd') svD = v; else if (t.id === 'svn') S.sv.name = v; else if (t.id === 'svw') S.sv.who = v; else if (t.id === 'idate') cur.d = v; else return; keep();
+  if (t.id === 'q') { S.q = v; V.stan(); } else if (t.dataset.f) { S[t.dataset.f] = v; V.stan(); } else if (t.id === 'fq') { cur.q = v; cur.read = null; findDraw(); } else if (t.id === 'iq') { cur.q = v.trim(); cur.read = null; cur.pid = ''; cur.v = ''; drawIssue(); } else if (t.id === 'doc') S.doc = v; else if (t.id === 'rdost') S.dost = v; else if (t.id === 'd-q') dostDraw(); else if (t.id === 'recd') recD = v; else if (t.id === 'svd') svD = v; else if (t.id === 'svn') S.sv.name = v; else if (t.id === 'svw') S.sv.who = v; else if (t.id === 'idate') cur.d = v; else return; keep();
 });
 document.addEventListener('change', async e => {
   const t = e.target;
@@ -469,7 +496,7 @@ document.addEventListener('change', async e => {
     const T = /sym|code/.test(t.id) && lookup(tools, { sym: val('e-sym'), code: val('e-code') })?.t, d = T || decode(val('e-sym')), put = (id, x) => { if (x != null && x !== '' && (T || !val(id))) $('#' + id).value = nf(x); };
     if (t.id === 'e-sym' || T) { if (T) { for (const [id, k] of [['e-type', 'type'], ['e-mat', 'mat'], ['e-z', 'z'], ['e-price', 'price']]) put(id, T[k]); if (!val('e-sym')) $('#e-sym').value = T.sym; if (!val('e-code')) $('#e-code').value = T.code; } put('e-D', d.D); put('e-ds', d.d); put('e-lr', d.l); put('e-L', d.L); }
     if (!cur.moved) $('#e-loc').value = shelfFor(getF());
-  } else if (/^p[hi]$/.test(t.id) && t.files.length) { const f = [...t.files]; t.value = ''; await usePhotos(t.id, f); }
+  } else if (/^p[hif]$/.test(t.id) && t.files.length) { const f = [...t.files]; t.value = ''; await usePhotos(t.id, f); }
   keep();
 });
 document.addEventListener('toggle', e => { if (e.target.id === 'fd') { S.fo = e.target.open; keep(); } }, true);

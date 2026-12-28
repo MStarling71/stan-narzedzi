@@ -28,6 +28,11 @@ Działa w przeglądarce telefonu i komputera, także bez internetu.
 - Arkusz z danymi (zakładki Narzędzia, Operacje, Listy) dostaje tylko zmienione wiersze.
 - „Stan narzędzi - zestawienie” skrypt tworzy sam przy pierwszej synchronizacji. Po każdej zmianie aplikacja przelicza zakładki, a skrypt rysuje od nowa tylko te, które się zmieniły. Wygląd poprawia się w `zest.js`, bez aktualizacji skryptu.
 
+## Rozpoznawanie symboli
+
+- `lookup` uznaje symbol za ten sam tylko przy zgodności znaków (bez kropek, myślników i odstępów) albo kodu kreskowego.
+- `similar` podpowiada najbliższe symbole, gdy odczyt różni się o kilka znaków. Wybiera zawsze użytkownik, bo symbole różniące się jednym znakiem bywają innymi narzędziami.
+
 ## Zamówienia
 
 - Ustawienia bazy trzymają: `dost` (dostawca dla symbolu), `lista` (dodane ręcznie), `zam` (zamówione pozycje), `zamNr` (numeracja ZAM/rok/miesiąc/nr).

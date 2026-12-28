@@ -87,10 +87,32 @@ function lookup(list, { code, sym }) {
   if (a.length) return { t: newest(both.length ? both : a), by: 'sym' };
   const k = shank(s); if (k) a = list.filter(t => bare(t.sym) === k.s && (t.d == null || t.d === k.d));
   if (a.length) return { t: newest(a), by: 'sim' };
+  if (s) { const f = flat(s), b = list.filter(t => flat(t.sym) === f); if (f.length > 4 && new Set(b.map(t => norm(t.sym))).size === 1) return { t: newest(b), by: 'sim' }; } // inne kropki, myślniki lub odstępy
   if (c) a = list.filter(t => norm(t.code) === c);
   if (a.length) return { t: newest(a), by: 'code' };
   if (s) a = list.filter(t => norm(t.code) === s);
   return a.length ? { t: newest(a), by: 'code' } : null;
+}
+
+// Podobne symbole, gdy odczyt ma o znak za dużo, za mało albo pomylony (O/0, I/1, B/8…). Tylko podpowiedź: wybiera człowiek.
+const flat = s => norm(s).replace(/[^A-Z0-9]/g, '');
+const MYLONE = ['0OQD', '1IL7', '8B3', '5S', '2Z', '6G', 'UV', 'HNM', 'RPA', 'EF', 'CG', 'XK'], CONF = new Set(MYLONE.flatMap(g => [...g].flatMap(a => [...g].map(b => a + b))));
+// koszt dopasowania symbolu b do odczytu a; nadmiar i braki na końcach są tańsze niż błędy w środku
+function dist(a, b) {
+  const n = a.length, m = b.length; let p = Array.from({ length: m + 1 }, (_, j) => j * .6);
+  for (let i = 1; i <= n; i++) { const c = [i * .3]; for (let j = 1; j <= m; j++) c[j] = Math.min(p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : CONF.has(a[i - 1] + b[j - 1]) ? .4 : 1), p[j] + (j === m ? .3 : 1), c[j - 1] + (i === n ? .6 : 1)); p = c; }
+  return p[m];
+}
+const HINT = ['D', 'd', 'l', 'L'];
+function similar(list, r, max = 5) {
+  const tx = [...new Set([r.sym, ...(r.alts || [])].map(flat).filter(x => x.length > 2))], c = norm(r.code);
+  return groups(list).map(g => {
+    const t = g.u[0], b = flat(g.sym); if (c && g.u.some(x => norm(x.code) === c)) return { ...g, s: -1 };
+    let s = tx.length ? Math.min(...tx.map(a => dist(a, b))) : 99; const known = HINT.filter(k => r[k] != null && t[k] != null), ok = known.filter(k => r[k] === t[k]).length;
+    if (!tx.length) return { ...g, s: ok >= 3 && ok === known.length ? 1 : 99 };
+    if (s > Math.max(1.5, Math.min(b.length, Math.max(...tx.map(a => a.length))) * .3)) return { ...g, s: 99 };
+    return { ...g, s: s - ok * .15 + (known.length - ok) * .25 };
+  }).filter(g => g.s < 99).sort((x, y) => x.s - y.s || (x.sym < y.sym ? -1 : 1)).slice(0, max);
 }
 
 function search(list, q) {
@@ -122,10 +144,10 @@ function draftFrom(r, list) {
   const it = {
     code: code || T?.code || '', sym: T ? T.sym : label, type: T?.type || (TYPES.includes(r.type) ? r.type : TYPES[0]),
     D: v('D'), d: v('d'), L: v('L'), l: v('l'), z: T?.z || String(r.z ?? ''), mat: T?.mat || (MATS.includes(r.material) ? r.material : ''),
-    price: toNum(r.price) ?? T?.price ?? null, qty: Math.min(200, Math.max(1, Math.round(toNum(r.qty) || 1))), note: String(r.note ?? ''), known: !!T, w: [],
+    price: toNum(r.price) ?? T?.price ?? null, qty: Math.min(200, Math.max(1, Math.round(toNum(r.qty) || 1))), note: String(r.note ?? ''), known: !!T, alts: (Array.isArray(r.alts) ? r.alts : []).filter(s => typeof s === 'string').slice(0, 3), w: [],
   };
   it.loc = shelfFor(it);
-  if (hit?.by === 'sim') it.w.push(`Na etykiecie: ${label}. Uznano za ${T.sym} z kartoteki, bo wymiary i powłoka w symbolu są te same.`);
+  if (hit?.by === 'sim') it.w.push(`Na etykiecie: ${label}. Uznano za ${T.sym} z kartoteki, bo różni się tylko zapisem symbolu.`);
   if (eanOk(code) === false) it.w.push('Kod kreskowy ma błędną sumę kontrolną, prawdopodobnie źle odczytany.');
   if (hit?.by === 'code' && label && norm(label) !== norm(T.sym)) it.w.push(`Na etykiecie: ${label}. Pod tym kodem w kartotece jest ${T.sym}.`);
   if (!T && (!label)) it.w.push('Nie odczytano symbolu.');
@@ -249,4 +271,4 @@ function pdfFromJpegs(pages) {
   put(`xref\n0 ${n}\n0000000000 65535 f \n` + off.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<</Size ${n}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`);
   const out = new Uint8Array(len); let o = 0; for (const b of parts) { out.set(b, o); o += b.length; } return out;
 }
-if (typeof module !== 'undefined') module.exports = { groups, openZ, dostOf, orderRows, orderAdd, orderCancel, orderGot, orderKlik, nextNr, isGone, place, statusOf, serial, hash, SHELVES, PREP, SHARP, passF, noDim, span, moveDate, moveOps, real, actTxt, dayOk, today, norm, eanOk, decode, shelfFor, lookup, search, draftFrom, usage, yearOf, lowStock, csv, HEAD, sheetTables, sheetPlan, sheetCell, colName, pdfFromJpegs, toNum };
+if (typeof module !== 'undefined') module.exports = { similar, flat, groups, openZ, dostOf, orderRows, orderAdd, orderCancel, orderGot, orderKlik, nextNr, isGone, place, statusOf, serial, hash, SHELVES, PREP, SHARP, passF, noDim, span, moveDate, moveOps, real, actTxt, dayOk, today, norm, eanOk, decode, shelfFor, lookup, search, draftFrom, usage, yearOf, lowStock, csv, HEAD, sheetTables, sheetPlan, sheetCell, colName, pdfFromJpegs, toNum };
