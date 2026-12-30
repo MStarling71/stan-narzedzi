@@ -69,9 +69,11 @@ const Dysk = (() => {
   const b64 = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = no; r.readAsDataURL(b); });
   const sample = {
     limits: async () => ({ images: { maxCount: 4 } }),
+    czas: null, // ostatni odczyt: ms w Google, model
     async json(polecenie, { images, signal }) {
-      const r = await call('etykiety', { polecenie, obrazy: await Promise.all(images.map(b64)) }, { signal, ms: 120000 });
+      const r = await call('etykiety', { polecenie, modele: ['gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'], namysl: 'minimal', obrazy: await Promise.all(images.map(b64)) }, { signal, ms: 120000 });
       if (signal?.aborted) throw { code: 'cancelled' }; if (!r.ok) throw { code: 'dysk', msg: ERR(r) };
+      sample.czas = { ms: r.ms, model: r.model };
       const t = r.tekst, a = t.search(/[[{]/), z = Math.max(t.lastIndexOf('}'), t.lastIndexOf(']')); try { return JSON.parse(t.slice(a, z + 1)); } catch { throw { code: 'invalid_json' }; }
     },
   };

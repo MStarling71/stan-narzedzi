@@ -100,7 +100,7 @@ const back = (t, loc, x, date) => ev({ ...t, loc: loc || shelfFor(t), iss: null,
 const prep = (t, date) => ev({ ...t, loc: PREP, mach: cfg.machines.includes(t.loc) ? t.loc : t.mach || null, iss: null }, 'Odłożony do ostrzenia', date);
 
 // ---------- odczyt zdjęć ----------
-const toJpeg = f => new Promise((ok, no) => { const u = URL.createObjectURL(f), i = new Image(); i.onload = () => { const k = Math.min(1, 2200 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas'); c.width = i.naturalWidth * k; c.height = i.naturalHeight * k; c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(u); c.toBlob(b => b ? ok(b) : no({ code: 'image_rejected' }), 'image/jpeg', .9); }; i.onerror = () => { URL.revokeObjectURL(u); no({ code: 'image_rejected' }); }; i.src = u; });
+const toJpeg = f => new Promise((ok, no) => { const u = URL.createObjectURL(f), i = new Image(); i.onload = () => { const k = Math.min(1, 1600 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas'); c.width = i.naturalWidth * k; c.height = i.naturalHeight * k; c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(u); c.toBlob(b => b ? ok(b) : no({ code: 'image_rejected' }), 'image/jpeg', .82); }; i.onerror = () => { URL.revokeObjectURL(u); no({ code: 'image_rejected' }); }; i.src = u; });
 const PROMPT = `Na zdjęciach są etykiety z pudełek narzędzi CNC (frezy, wiertła, tarcze, uchwyty) albo samo narzędzie z oznaczeniem na trzpieniu. Odczytaj każdą etykietę lub oznaczenie.
 Zwróć wyłącznie JSON: {"items":[{"barcode":string|null,"symbol":string|null,"type":string|null,"D":number|null,"d":number|null,"L":number|null,"l":number|null,"z":string|null,"material":string|null,"qty":number,"price":number|null,"note":string|null,"unsure":string|null,"alts":string[]}]}
 Zasady:
@@ -119,18 +119,30 @@ Zasady:
 const SERR = e => e?.msg || ({ cancelled: '', image_rejected: 'Tego zdjęcia nie da się odczytać. Zrób nowe.', invalid_json: 'Odczyt się nie powiódł. Zrób zdjęcie bliżej, 1–4 etykiety naraz.' }[e?.code] ?? 'Odczyt się nie powiódł. Spróbuj ponownie albo wpisz ręcznie.');
 async function read(files, out) {
   const max = imgLim?.maxCount || 1, fs = [...files].slice(0, max); ctl?.abort(); const c = ctl = new AbortController();
-  out.innerHTML = `<div class="box row"><p class="gr">Odczytuję etykiety. Zwykle do minuty…</p><button class="b" data-a="stop">Przerwij</button></div>`;
+  out.innerHTML = `<div class="box row"><p class="gr">Odczytuję etykiety. <span id="sek"></span></p><button class="b" data-a="stop">Przerwij</button></div>`;
   const lock = v => document.querySelectorAll('input[type=file],[data-a=cam]').forEach(e => e.disabled = v); lock(true);
+  const t0 = Date.now(), tik = setInterval(() => { const e = $('#sek'); if (e && ctl === c) e.textContent = Math.round((Date.now() - t0) / 1000) + ' s'; }, 1000);
   try {
     const images = []; for (const f of fs) images.push(await toJpeg(f));
     if (!sample) await sampleP; if (c.signal.aborted) return null;
     const r = await sample.json(PROMPT, { images, signal: c.signal }); if (c.signal.aborted) return null;
-    const a = Array.isArray(r) ? r : Array.isArray(r?.items) ? r.items : []; out.innerHTML = '';
+    const a = Array.isArray(r) ? r : Array.isArray(r?.items) ? r.items : []; const cz = sample.czas || {}, s1 = n => nf(Math.round(n / 100) / 10) + ' s'; out.innerHTML = ''; czas = `Odczyt: ${s1(Date.now() - t0)}${cz.ms ? `, z tego Google AI ${s1(cz.ms)} (${h(String(cz.model).replace('gemini-', ''))})` : ''}`;
     if (!a.length) out.innerHTML = '<p class="warn">Nie znalazłem czytelnej etykiety. Zrób zdjęcie bliżej i bez odblasków.</p>';
     else if (files.length > max) out.innerHTML = `<p class="warn">Odczytano pierwsze ${max} zdjęć. Dodaj pozostałe w kolejnej turze.</p>`;
     return a.filter(x => x && typeof x === 'object');
-  } catch (e) { const m = SERR(e); out.innerHTML = m ? `<p class="warn">${h(m)}</p>` : ''; return null; } finally { if (ctl === c) lock(false); }
+  } catch (e) { const m = SERR(e); out.innerHTML = m ? `<p class="warn">${h(m)}</p>` : ''; return null; } finally { clearInterval(tik); if (ctl === c) lock(false); }
 }
+let czas = '';
+const czasHtml = () => czas ? `<p class="m">${czas}</p>` : '';
+// ---------- kod kreskowy czytany w telefonie, bez wysyłania zdjęcia (Chrome na Androidzie) ----------
+let bd = null;
+(async () => { try { const f = await BarcodeDetector.getSupportedFormats(), w = ['ean_13', 'ean_8', 'upc_a', 'code_128'].filter(x => f.includes(x)); if (w.length) bd = new BarcodeDetector({ formats: w }); } catch { } })();
+// tylko kod znany z kartoteki i przypisany do jednego symbolu
+const kodG = raw => { const c = norm(raw); if (c.length < 8) return null; const a = groups(tools).filter(g => g.u.some(x => norm(x.code) === c)); return a.length === 1 ? a[0] : null; };
+const kody = async src => { try { return bd ? (await bd.detect(src)).map(x => x.rawValue) : []; } catch { return []; } };
+const kodyZdj = async f => { if (!bd) return []; let b; try { b = await createImageBitmap(f); return await kody(b); } catch { return []; } finally { b?.close(); } };
+function kodHit(id, g) { A[id === 'pf' ? 'fsim' : 'isim'](g.k); $('#ri').innerHTML = '<p class="m">Rozpoznano po kodzie kreskowym.</p>'; navigator.vibrate?.(60); }
+async function kodLive(c, v) { let was = ''; while (camS === c && !document.hidden) { for (const x of await kody(v)) { const g = kodG(x); if (camS !== c || c.wait) return; if (g && was === x) { camD.close(); return kodHit(c.id, g); } if (g) was = x; } await new Promise(r => setTimeout(r, 180)); } }
 
 // ---------- widoki ----------
 const TABS = [['stan', 'Stan', 'M4 5h16M4 12h16M4 19h16'], ['masz', 'Maszyny', 'M4 20h16M6 20V5h12v15M9 5v5h6V5M12 10v5'], ['przyj', 'Przyjmij', 'M12 4v12M7 11l5 5 5-5M4 20h16'], ['serw', 'Ostrzenie', 'M4 18L15 7l3 3L7 21H4zM14 4l6 6'], ['rap', 'Raport', 'M5 20V11M12 20V4M19 20v-6']];
@@ -276,7 +288,7 @@ function drawIssue() {
   $('#ic').innerHTML = sel ? `<div class="st">${P ? '' : `<div class="pick" role="group" aria-label="Maszyna">${cfg.machines.map(m => `<button data-a="im" data-v="${h(m)}" aria-pressed="${cur.m === m}">${h(m)}</button>`).join('')}</div>`}${sel.u.length > 1 && !cur.pid ? `<div class="row"><span class="gr">Ile sztuk</span><div class="qty"><button data-a="iqn" data-n="-1" aria-label="Mniej">−</button><b>${cur.n}</b><button data-a="iqn" data-n="1" aria-label="Więcej">+</button></div></div>` : ''}${dateF('idate', P ? 'Data odłożenia' : 'Data wydania', cur.d)}<button class="b p w big" data-a="igo"${cur.m ? '' : ' disabled'}>${P ? 'Odłóż do ostrzenia' : cur.m ? `Wydaj ${cur.n} szt. na ${h(cur.m)}` : 'Wybierz maszynę'}</button></div>` : '';
 }
 function settings() {
-  open('Ustawienia', `<div class="st"><label class="f">Maszyny, każda w osobnej linii<textarea id="s-m" rows="7">${h(cfg.machines.join('\n'))}</textarea></label><h3>Dane na protokole</h3><label class="f">Firma<input id="s-c" value="${h(cfg.company)}"></label><label class="f">Miejscowość<input id="s-ci" value="${h(cfg.city)}"></label><label class="f">Miejsce odbioru i zwrotu<input id="s-p" value="${h(cfg.place)}"></label><label class="f">Osoba odpowiedzialna<input id="s-o" value="${h(cfg.contact)}"></label><button class="b p w" data-a="ssave">Zapisz</button>${cfg.sheet?.id ? `<h3>Arkusz Google</h3><p class="m">Aplikacja sama przepisuje każdą zmianę do arkusza. Zmiany wpisane ręcznie w arkuszu nie wracają do aplikacji.</p><a class="b w" style="text-align:center;text-decoration:none;color:inherit" href="https://docs.google.com/spreadsheets/d/${encodeURIComponent(cfg.sheet.id)}/edit" target="_blank" rel="noopener">Otwórz arkusz z danymi</a>${/^https:\/\/docs\.google\.com\//.test(Dysk.con.zest || '') ? `<a class="b p w" style="text-align:center;text-decoration:none" href="${h(Dysk.con.zest)}" target="_blank" rel="noopener">Otwórz zestawienie</a>` : ''}${(Dysk.con.wer || 1) < 3 ? '<p class="warn">Zaktualizuj skrypt Google (niżej), aby działało zestawienie i zaznaczanie zamówionych pozycji w arkuszu.</p>' : ''}<button class="b w" data-a="sync">Synchronizuj arkusze</button>` : ''}${dyskHtml()}</div>`, { w: 'set' });
+  open('Ustawienia', `<div class="st"><label class="f">Maszyny, każda w osobnej linii<textarea id="s-m" rows="7">${h(cfg.machines.join('\n'))}</textarea></label><h3>Dane na protokole</h3><label class="f">Firma<input id="s-c" value="${h(cfg.company)}"></label><label class="f">Miejscowość<input id="s-ci" value="${h(cfg.city)}"></label><label class="f">Miejsce odbioru i zwrotu<input id="s-p" value="${h(cfg.place)}"></label><label class="f">Osoba odpowiedzialna<input id="s-o" value="${h(cfg.contact)}"></label><button class="b p w" data-a="ssave">Zapisz</button>${cfg.sheet?.id ? `<h3>Arkusz Google</h3><p class="m">Aplikacja sama przepisuje każdą zmianę do arkusza. Zmiany wpisane ręcznie w arkuszu nie wracają do aplikacji.</p><a class="b w" style="text-align:center;text-decoration:none;color:inherit" href="https://docs.google.com/spreadsheets/d/${encodeURIComponent(cfg.sheet.id)}/edit" target="_blank" rel="noopener">Otwórz arkusz z danymi</a>${/^https:\/\/docs\.google\.com\//.test(Dysk.con.zest || '') ? `<a class="b p w" style="text-align:center;text-decoration:none" href="${h(Dysk.con.zest)}" target="_blank" rel="noopener">Otwórz zestawienie</a>` : ''}${(Dysk.con.wer || 1) < 4 ? '<p class="warn">Jest nowy skrypt Google. Zaktualizuj go (niżej), a odczyt zdjęć będzie szybszy.</p>' : ''}<button class="b w" data-a="sync">Synchronizuj arkusze</button>` : ''}${dyskHtml()}</div>`, { w: 'set' });
 }
 
 // ---------- Dysk Google ----------
@@ -345,15 +357,23 @@ async function save(filename, data) { try { await downloads.save({ filename, dat
 const camD = $('#cam'), LINK = location.origin + location.pathname;
 let camS = null;
 const altsOf = x => (Array.isArray(x.alts) ? x.alts : []).filter(s => typeof s === 'string').slice(0, 3);
-async function usePhotos(id, f) {
-  if (id === 'ph') { const r = await read(f, $('#rd')); if (r?.length) { const m = $('#rd')?.innerHTML || ''; S.draft.push(...r.map(x => draftFrom(x, tools))); if (S.tab === 'przyj') { render(); if ($('#rd')) $('#rd').innerHTML = m; } else toast(`Odczytano ${r.length} pozycji. Są w zakładce Przyjmij.`); } }
-  else if (id === 'pf') { const st = cur; if (!$('#ri')) return; const r = await read([f[0]], $('#ri')); if (r?.length && cur === st && dlg.open) { const x = r[0]; st.read = { code: String(x.barcode ?? '').replace(/\s/g, ''), alts: altsOf(x), ...Object.fromEntries(['D', 'd', 'l', 'L'].map(k => [k, toNum(x[k])])) }; st.q = String(x.symbol ?? '').trim(); $('#fq').value = st.q; if (r.length > 1) $('#ri').innerHTML = '<p class="warn">Na zdjęciu jest kilka oznaczeń, użyto pierwszego.</p>'; findDraw(); } }
-  else { const st = cur; if (!$('#ri')) return; const r = await read([f[0]], $('#ri')); if (r?.length && cur === st && dlg.open) { const x = draftFrom(r[0], tools); st.q = x.sym || x.code; st.read = x; st.pid = st.v = ''; $('#iq').value = st.q; if (x.w.length || r.length > 1) $('#ri').innerHTML = `<p class="warn">${h([r.length > 1 ? 'Na zdjęciu jest kilka etykiet, użyto pierwszej.' : '', ...x.w].join(' '))}</p>`; drawIssue(); } }
+let phOst = null;
+async function usePhotos(id, f, full) {
+  if (id === 'ph' && !full) {
+    const L = await Promise.all([...f].map(kodyZdj)), all = L.flat(), G = all.map(kodG);
+    if (all.length && L.every(x => x.length) && G.every(Boolean)) { // wszystkie etykiety z kodem znanym z kartoteki
+      const m = new Map(), tag = nid(); all.forEach((c, i) => { const k = G[i].k; if (m.has(k)) m.get(k).qty++; else m.set(k, { ...draftFrom({ symbol: G[i].sym, barcode: c }, tools), ph: tag }); }); S.draft.push(...m.values()); phOst = { f: [...f], tag }; keep();
+      if (S.tab !== 'przyj') return toast(`Rozpoznano ${all.length} szt. Są w zakładce Przyjmij.`); render(); $('#rd').innerHTML = `<div class="box st"><p>Rozpoznano po kodach kreskowych: <b>${all.length} szt.</b> Jeśli na zdjęciu jest więcej pudełek, odczytaj je w całości.</p><button class="b w" data-a="phfull">Odczytaj całe zdjęcie</button></div>`; return;
+    }
+  } else if (id !== 'ph') { const st = cur, g = (await kodyZdj(f[0])).map(kodG).find(Boolean); if (g && cur === st && $('#ri')) { kodHit(id, g); return keep(); } }
+  if (id === 'ph') { const r = await read(f, $('#rd')); if (r?.length) { const m = ($('#rd')?.innerHTML || '') + czasHtml(); S.draft.push(...r.map(x => draftFrom(x, tools))); if (S.tab === 'przyj') { render(); if ($('#rd')) $('#rd').innerHTML = m; } else toast(`Odczytano ${r.length} pozycji. Są w zakładce Przyjmij.`); } }
+  else if (id === 'pf') { const st = cur; if (!$('#ri')) return; const r = await read([f[0]], $('#ri')); if (r?.length && cur === st && dlg.open) { const x = r[0]; st.read = { code: String(x.barcode ?? '').replace(/\s/g, ''), alts: altsOf(x), ...Object.fromEntries(['D', 'd', 'l', 'L'].map(k => [k, toNum(x[k])])) }; st.q = String(x.symbol ?? '').trim(); $('#fq').value = st.q; if (r.length > 1) $('#ri').innerHTML = '<p class="warn">Na zdjęciu jest kilka oznaczeń, użyto pierwszego.</p>'; $('#ri').innerHTML += czasHtml(); findDraw(); } }
+  else { const st = cur; if (!$('#ri')) return; const r = await read([f[0]], $('#ri')); if (r?.length && cur === st && dlg.open) { const x = draftFrom(r[0], tools); st.q = x.sym || x.code; st.read = x; st.pid = st.v = ''; $('#iq').value = st.q; if (x.w.length || r.length > 1) $('#ri').innerHTML = `<p class="warn">${h([r.length > 1 ? 'Na zdjęciu jest kilka etykiet, użyto pierwszej.' : '', ...x.w].join(' '))}</p>`; $('#ri').innerHTML += czasHtml(); drawIssue(); } }
   keep();
 }
 const camStop = () => { const c = camS; camS = null; c?.stream?.getTracks().forEach(t => t.stop()); $('#camv').srcObject = null; };
 const camMsg = (m, link) => { $('#camm').hidden = false; $('#camm').innerHTML = `<p>${h(m)}</p>${link ? `<p style="overflow-wrap:anywhere;user-select:all">${LINK}</p><button class="b" data-a="camlink">Kopiuj adres</button>` : ''}`; };
-const camDraw = () => { const n = camS?.shots.length || 0, one = /^p[if]$/.test(camS?.id || ''), full = n >= (imgLim?.maxCount || 1); $('#camok').hidden = one || !n; $('#camok').textContent = `Odczytaj (${n})`; $('#camgo').disabled = !camS?.stream || full; $('#camtip').textContent = !camS?.stream ? '' : one ? 'Jedna etykieta, z bliska' : full ? 'Limit zdjęć w jednej turze' : n ? 'Dorób kolejne albo odczytaj' : '1–4 etykiety na zdjęciu, z bliska'; };
+const camDraw = () => { const n = camS?.shots.length || 0, one = /^p[if]$/.test(camS?.id || ''), full = n >= (imgLim?.maxCount || 1); $('#camok').hidden = one || !n; $('#camok').textContent = `Odczytaj (${n})`; $('#camgo').disabled = !camS?.stream || full; $('#camtip').textContent = !camS?.stream ? '' : one ? bd ? 'Pokaż kod kreskowy, rozpozna się sam, albo zrób zdjęcie' : 'Jedna etykieta, z bliska' : full ? 'Limit zdjęć w jednej turze' : n ? 'Dorób kolejne albo odczytaj' : '1–4 etykiety na zdjęciu, z bliska'; };
 async function camOpen(id) {
   camStop(); const c = camS = { id, shots: [], stream: null }; $('#camm').hidden = true; $('#camt').hidden = true; if (!camD.open) camD.showModal(); camDraw();
   try {
@@ -362,7 +382,7 @@ async function camOpen(id) {
     if (camS !== c) { s.getTracks().forEach(t => t.stop()); return; }
     c.stream = s; const v = $('#camv'), tr = s.getVideoTracks()[0], cap = tr.getCapabilities?.() || {}; v.srcObject = s; await v.play().catch(() => { });
     if (cap.focusMode?.includes?.('continuous')) tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => { });
-    $('#camt').hidden = !cap.torch; camDraw();
+    $('#camt').hidden = !cap.torch; camDraw(); if (bd && id !== 'ph') kodLive(c, v);
   } catch (e) {
     if (camS !== c) return;
     if (e?.name === 'NotFoundError') camMsg('To urządzenie nie ma dostępnego aparatu.');
@@ -447,9 +467,10 @@ const A = {
   dall() { const a = dostVis(), all = a.every(g => cur.on.has(g.k)); a.forEach(g => all ? cur.on.delete(g.k) : cur.on.add(g.k)); dostDraw(); },
   async dsav() { const n = val('d-n'), a = [...cur.on]; if (!a.length) return toast('Zaznacz symbole.'); if (!n) return toast('Podaj dostawcę.'); const dost = { ...cfg.dost }; a.forEach(k => dost[k] = n); if (await commit([['settings/main', { ...cfg, dost }]], `${n}: ${a.length} symboli`) && cur?.w === 'dost') { cur.on.clear(); dostDraw(); } },
   more(v) { const t = groups(tools).find(g => g.k === v).u[0]; S.draft.push(draftFrom({ symbol: t.sym, barcode: t.code }, tools)); dlg.close(); A.tab('przyj'); },
+  phfull() { const o = phOst; if (!o) return; phOst = null; S.draft = S.draft.filter(x => x.ph !== o.tag); render(); usePhotos('ph', o.f, true); },
   find() { findDlg(); }, fsim(v) { const g = groups(tools).find(g => g.k === v); if (!g) return; cur.q = g.sym; cur.read = null; $('#fq').value = g.sym; findDraw(); dlg.scrollTop = 0; },
   isim(v) { const g = groups(tools).find(g => g.k === v); if (!g) return; cur.q = g.sym; cur.read = null; cur.pid = cur.v = ''; $('#iq').value = g.sym; $('#ri').innerHTML = ''; drawIssue(); },
-  dsim(v, d) { const x = S.draft[+d.n], g = groups(tools).find(g => g.k === v); if (!x || !g) return; const n = draftFrom({ symbol: g.sym, price: x.price, qty: x.qty, note: x.note }, tools); S.draft[+d.n] = { ...n, to: x.to }; render(); },
+  dsim(v, d) { const x = S.draft[+d.n], g = groups(tools).find(g => g.k === v); if (!x || !g) return; const n = draftFrom({ symbol: g.sym, price: x.price, qty: x.qty, note: x.note }, tools); S.draft[+d.n] = { ...n, to: x.to, ph: x.ph }; render(); },
   q(v, d) { const x = S.draft[v]; x.qty = Math.max(1, Math.min(200, x.qty + +d.n)); render(); }, drm(v) { S.draft.splice(v, 1); render(); },
   clr(v, d, b) { if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = 'Na pewno odrzucić? Dotknij jeszcze raz'; return; } S.draft = []; S.doc = ''; render(); },
   rnew() { const x = cur.read || draftFrom({ symbol: cur.q }, tools), m = cur.m; x.to = m === PREP ? '' : m; x.qty = 1; S.draft.push(x); dlg.close(); A.tab('przyj'); },

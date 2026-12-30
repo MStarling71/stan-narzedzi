@@ -33,6 +33,9 @@ Działa w przeglądarce telefonu i komputera, także bez internetu.
 - `lookup` uznaje symbol za ten sam tylko przy zgodności znaków (bez kropek, myślników i odstępów) albo kodu kreskowego.
 - `similar` podpowiada najbliższe symbole, gdy odczyt różni się o kilka znaków. Wybiera zawsze użytkownik, bo symbole różniące się jednym znakiem bywają innymi narzędziami.
 
+- Kod kreskowy znany z kartoteki rozpoznaje sam telefon (`BarcodeDetector`, Chrome na Androidzie), bez wysyłania zdjęcia.
+- Modele Gemini i poziom namysłu podaje `dysk.js`, skrypt ma tylko wartości domyślne.
+
 ## Zamówienia
 
 - Ustawienia bazy trzymają: `dost` (dostawca dla symbolu), `lista` (dodane ręcznie), `zam` (zamówione pozycje), `zamNr` (numeracja ZAM/rok/miesiąc/nr).

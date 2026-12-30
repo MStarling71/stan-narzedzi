@@ -6,9 +6,9 @@
  * Aktualizacja: podmień cały kod, zapisz, potem Wdróż > Zarządzaj wdrożeniami > ołówek > Nowa wersja > Wdróż.
  * Bez klucza (tworzy go funkcja start) nikt nie odczyta ani nie zapisze danych.
  */
-const WERSJA = 3, ILE_KOPII = 90;
+const WERSJA = 4, ILE_KOPII = 90;
 const PLIK = 'stan-narzedzi-baza.json', PRZENIESIENIE = 'stan-narzedzi-przeniesienie.json';
-const MODELE = ['gemini-3.5-flash', 'gemini-3.1-flash-lite'];
+const MODELE = ['gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 const ZAKLADKI = { 'Narzędzia': 24, 'Operacje': 9, 'Listy': 5 };
 const NAGLOWEK = 'Kontrola (nowa aplikacja)';
 const P = () => PropertiesService.getScriptProperties();
@@ -250,17 +250,19 @@ function gemini_(q) {
 function etykiety_(q) {
   const k = P().getProperty('GEMINI'); if (!k) return { ok: false, err: 'bezklucza' };
   const o = (q.obrazy || []).slice(0, 4); if (!o.length) throw new Error('Brak zdjęcia');
-  const tresc = JSON.stringify({
+  // modele i poziom namysłu może podać aplikacja, dzięki temu zmiana modelu nie wymaga aktualizacji skryptu
+  const wl = P().getProperty('MODEL'), z = (q.modele || []).filter(m => /^gemini-[a-z0-9.-]{3,40}$/.test(m)).slice(0, 4);
+  const lista = (wl ? [wl] : []).concat(z.length ? z : MODELE), namysl = /^(minimal|low|medium|high)$/.test(q.namysl) ? q.namysl : 'minimal', t0 = Date.now(); let kod = 0;
+  const tresc = n => JSON.stringify({
     contents: [{ role: 'user', parts: o.map(d => ({ inline_data: { mime_type: 'image/jpeg', data: d } })).concat([{ text: String(q.polecenie).slice(0, 20000) }]) }],
-    generationConfig: { responseMimeType: 'application/json' } });
-  const wl = P().getProperty('MODEL'); let kod = 0;
-  const lista = (wl ? [wl] : []).concat(MODELE);
+    generationConfig: n ? { responseMimeType: 'application/json', thinkingConfig: { thinkingLevel: n } } : { responseMimeType: 'application/json' } });
   for (let i = 0; i < lista.length; i++) {
-    const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + lista[i] + ':generateContent', { method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': k }, payload: tresc, muteHttpExceptions: true });
-    kod = r.getResponseCode();
+    const pytaj = n => UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + lista[i] + ':generateContent', { method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': k }, payload: tresc(n), muteHttpExceptions: true });
+    let r = pytaj(namysl); kod = r.getResponseCode();
+    if (kod === 400) { r = pytaj(''); kod = r.getResponseCode(); }  // model bez ustawienia namysłu
     if (kod === 200) {
       const c = (JSON.parse(r.getContentText()).candidates || [])[0], t = ((c && c.content && c.content.parts) || []).filter(x => x.text && !x.thought).map(x => x.text).join('');
-      return t ? { ok: true, tekst: t, model: lista[i] } : { ok: false, err: 'pusto' };
+      return t ? { ok: true, tekst: t, model: lista[i], ms: Date.now() - t0 } : { ok: false, err: 'pusto' };
     }
     if ([404, 429, 500, 503].indexOf(kod) < 0) break;
   }
